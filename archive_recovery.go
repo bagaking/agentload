@@ -52,7 +52,7 @@ func (a *trayApp) recoverArchive(ctx context.Context, auditInterval time.Duratio
 	if a.archiveCatalogFunc != nil {
 		maintain = a.archiveCatalogFunc
 	}
-	replay, err := openThroughputRecovery(a.cfg.HistoryFile, a.throughputHistory, a.observer.adapters)
+	replay, err := openThroughputRecovery(ctx, a.cfg.HistoryFile, a.throughputHistory, a.observer.adapters)
 	if err != nil && a.logger != nil {
 		a.logger.Printf("throughput recovery unavailable: %v", err)
 	}

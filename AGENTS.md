@@ -44,6 +44,8 @@ Keep research reports, reference-project comparisons, source evidence, and
 research experiments under the Git-ignored `.bagakit/` directory. Formal
 documentation records project requirements and accepted decisions. Keep
 reference-project analysis and attribution in research material.
+Keep execution progress, user confirmations about the current environment,
+candidate status and test receipts under `.bagakit/`, not in formal `docs/`.
 
 The managed block below applies only when the bagakit tooling is installed.
 <!-- BAGAKIT:LIVING-KNOWLEDGE:START -->

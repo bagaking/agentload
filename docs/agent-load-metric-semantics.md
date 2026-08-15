@@ -164,6 +164,16 @@ semantic layer says so.
   because old aggregate facts cannot prove per-token overlap. They are never
   summed with reconstructed totals. A later online fact can replace a replay
   fact for the same minute. Updated history is projected on snapshot refresh.
+- The native usage ledger uses 4 KiB bbolt pages. Older page layouts are packed
+  before replay starts, using the existing library with 256 KiB transaction
+  batches and one sibling shadow file. Bucket sequences, keys, values and
+  checkpoints must match exactly, and the packed tree must pass integrity checks
+  before sync and atomic replacement. This is a physical change, not a token
+  conversion or a rebuild from currently available sessions. The original file
+  is the recovery point; interruption retains it and the owner can redo packing.
+  Peak capacity includes the shadow and the existing 1 GiB reserve. An
+  insufficient capacity check prevents replacement; no session, history,
+  annotation or native usage fact is discarded to free space.
 - The semantic layer derives trailing `1m`, `5m`, and `15m` rates by summing the
   required consecutive minute facts once and dividing by the selected wall-time
   window. It also unions hashed identities for exact contributing-session counts.

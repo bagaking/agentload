@@ -43,7 +43,7 @@ func TestThroughputRecoveryMetadataDoesNotRetainSourcePrefix(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r, err := openThroughputRecovery(history, store, defaultCodingAgentRegistry(defaultConfig()))
+	r, err := openThroughputRecovery(context.Background(), history, store, defaultCodingAgentRegistry(defaultConfig()))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -79,7 +79,7 @@ func throughputReplayFixture(t *testing.T, agent, body string) (*throughputRecov
 	}
 	cfg := defaultConfig()
 	store, _ := loadThroughputHistoryStore(history, now)
-	r, err := openThroughputRecovery(history, store, defaultCodingAgentRegistry(cfg))
+	r, err := openThroughputRecovery(context.Background(), history, store, defaultCodingAgentRegistry(cfg))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -158,7 +158,7 @@ func TestThroughputRecoveryMessageDedupAndRestart(t *testing.T) {
 	}
 	indexPath := r.db.Path()
 	r.db.Close()
-	reopened, err := openThroughputRecovery(filepath.Join(filepath.Dir(filepath.Dir(indexPath)), "history.jsonl"), r.store, r.adapters)
+	reopened, err := openThroughputRecovery(context.Background(), filepath.Join(filepath.Dir(filepath.Dir(indexPath)), "history.jsonl"), r.store, r.adapters)
 	if err != nil {
 		t.Fatal(err)
 	}

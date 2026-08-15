@@ -51,7 +51,7 @@ var replayMeta = []byte("meta")
 var replayMinutes = []byte("minutes")
 var replayMessages = []byte("messages")
 
-func openThroughputRecovery(history string, store *throughputHistoryStore, adapters *codingAgentRegistry) (*throughputRecovery, error) {
+func openThroughputRecovery(ctx context.Context, history string, store *throughputHistoryStore, adapters *codingAgentRegistry) (*throughputRecovery, error) {
 	root := resolveHistoryFile(history) + ".throughput-index"
 	if err := os.MkdirAll(root, 0700); err != nil {
 		return nil, err
@@ -60,7 +60,7 @@ func openThroughputRecovery(history string, store *throughputHistoryStore, adapt
 		return nil, err
 	}
 	path := filepath.Join(root, "usage.bbolt")
-	db, err := bolt.Open(path, 0600, &bolt.Options{Timeout: 200 * time.Millisecond})
+	db, err := openUsageDB(path)
 	if err != nil {
 		return nil, err
 	}
@@ -78,7 +78,7 @@ func openThroughputRecovery(history string, store *throughputHistoryStore, adapt
 			db.Close()
 			return nil, err
 		}
-		fresh, freshErr := bolt.Open(tmp, 0600, nil)
+		fresh, freshErr := openUsageDB(tmp)
 		if freshErr != nil {
 			db.Close()
 			return nil, freshErr
@@ -98,13 +98,17 @@ func openThroughputRecovery(history string, store *throughputHistoryStore, adapt
 		if err = os.Rename(tmp, path); err != nil {
 			return nil, err
 		}
-		db, err = bolt.Open(path, 0600, &bolt.Options{Timeout: 200 * time.Millisecond})
+		db, err = openUsageDB(path)
 		if err != nil {
 			return nil, err
 		}
 	}
 	if err != nil {
 		db.Close()
+		return nil, err
+	}
+	db, err = packUsagePages(ctx, db, historyfile.CheckStorageCapacity)
+	if err != nil {
 		return nil, err
 	}
 	err = db.Update(func(tx *bolt.Tx) error { _, err := tx.CreateBucketIfNotExists(replaySources); return err })
