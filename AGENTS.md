@@ -36,7 +36,7 @@ trend charts, hover panels, and detail inspectors. The contracts live in
 - 架构决策往长了做。不接受“先这样以后再换”的临时方案。
 - 先看成熟产品怎么解决同一个问题，用已验证的模式，别从零发明。
 - 和用户讨论过的内容，要及时更新到需求文档，并尽量用贴近用户原始说法的
-  表述方式。
+  表述方式。只写入长期需求与已接受的设计，不把讨论过程或环境确认写入正式文档。
 
 ## Research Material Boundary
 
