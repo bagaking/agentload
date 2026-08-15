@@ -13,6 +13,16 @@ const number = x => Number.isSafeInteger(x) && x >= 0;
 const sameFile = (a,b) => String(a.dev)===String(b.dev) && String(a.ino)===String(b.ino);
 const allocated = path => existsSync(path) ? statSync(path).blocks*512 : 0;
 
+export function matchedRawFocus(query, {liveAudit = false} = {}) {
+ const sessions = query.result.sessions;
+ const selected = liveAudit ? [...sessions].sort((a,b) => a.id.localeCompare(b.id))[0] : sessions[0];
+ const focus = selected.matched_ids[0];
+ requireProof((!liveAudit && query.raw_focus_id === undefined) || query.raw_focus_id === focus,
+  'Raw focus differs from the canonical matched-page reference.');
+ requireProof(sessions.some(s => s.matched_ids.includes(focus)), 'Raw focus is absent from the observed matched page.');
+ return focus;
+}
+
 export function verifySourceBlockUpgrade(root,p) {
  const read = ref => sealedReceipt(root,ref), json = ref => JSON.parse(read(ref));
  const history=join(homedir(),'Library/Application Support/AgentLoad/history.jsonl'), database=history+'.trajectory/trajectory.sqlite';
@@ -80,7 +90,8 @@ export function verifySourceBlockUpgrade(root,p) {
    requireProof(q && q.binary_sha256===p.binary_sha256 && q.input_sha256===p.input_sha256 && q.database_path===database && q.limit===20 && q.count===false && !q.error && !q.result?.error && Number.isFinite(q.elapsed_ms) && q.elapsed_ms>=0 && q.elapsed_ms<6000 && sameFile(q.target_file,after.file),`Real ${text}/${state}/${transport} query failed.`);
    const identities=pageIdentity(q.result,{allowAuditPending:liveAudit}), raw=json(q.raw);
    requireProof(raw.binary_sha256===p.binary_sha256 && !raw.error,'Actual raw evidence is unbound.');
-   return [identities,verifyRaw(raw,q.result.sessions[0].matched_ids[0],catalog.sources)];
+   const focus = matchedRawFocus(q, {liveAudit});
+   return [identities,focus,verifyRaw(raw,focus,catalog.sources)];
   });
   requireProof(JSON.stringify(pair[0])===JSON.stringify(pair[1]),'Actual CLI/RPC identities or raw differ.');
  }

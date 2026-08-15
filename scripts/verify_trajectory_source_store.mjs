@@ -42,7 +42,10 @@ export const pageIdentity = (result, {count = false, allowAuditPending = false} 
         id.split('.').slice(1,3).join('.') === s.id.slice(2)), 'Malformed matched session/event identities.');
   }
   verifyCoverage(result.coverage, {allowAuditPending});
-  return result.sessions.map(s => [s.id, s.matched_count, s.matched_ids]);
+  const identities = result.sessions.map(s => [s.id, s.matched_count, s.matched_ids]);
+  // Live sources can change recency between transport observations. Require
+  // the exact same members and per-session references; preserve public order.
+  return allowAuditPending ? identities.sort((a,b) => a[0].localeCompare(b[0])) : identities;
 };
 
 export function verifyCoverage(coverage, {allowAuditPending = false} = {}) {
@@ -50,7 +53,9 @@ export function verifyCoverage(coverage, {allowAuditPending = false} = {}) {
   requireProof(Array.isArray(c?.gaps) && c.gaps.every(g => typeof g === 'string') && i &&
     positive(i.known_sources) && i.decoded_sources === i.known_sources && i.searchable_sources === i.known_sources &&
     nonnegative(i.decoded_events) && i.decoded_events === i.searchable_events &&
-    !c.gaps.some(g => !(allowAuditPending && g === 'source_audit_pending') &&
+    // Missing native role is an evidence qualifier, not failed source reading
+    // or preparation. Keep it visible; all operational failures still reject.
+    !c.gaps.some(g => g !== 'protocol_role_unavailable' && !(allowAuditPending && g === 'source_audit_pending') &&
       /pending|unavailable|storage_low|unreadable|cancelled|discovery_incomplete|source_changed_during_query/.test(g)),
     'Actual query preparation/read coverage is incomplete.');
 }
