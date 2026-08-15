@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { verifyCoverage, pageIdentity } from './verify_trajectory_source_store.mjs';
-import { matchedRawFocus } from './verify_trajectory_block_upgrade.mjs';
+import { matchedRawFocus, verifyAdjacentTransportPair } from './verify_trajectory_block_upgrade.mjs';
 
 const coverage = { complete: false, gaps: ['protocol_role_unavailable'], index: {
   known_sources: 2, decoded_sources: 2, searchable_sources: 2,
@@ -52,3 +52,33 @@ assert.equal(matchedRawFocus({ result: b }), b.sessions[0].matched_ids[0]);
 assert.throws(() => matchedRawFocus({ result: b, raw_focus_id: focus }), /canonical/);
 assert.deepEqual(b.sessions.map(s => s.id), [session('2').id, session('1').id]);
 console.log('Raw verification derives its own canonical focus and preserves legacy page order.');
+
+const run = {pid:123, endpoint:'http://127.0.0.1:8642', started_at:'2026-10-08T00:00:00.000Z',
+ listener_at:'2026-10-08T00:00:01.000Z', binary_sha256:'b'.repeat(64), input_sha256:'c'.repeat(64), database_path:'/actual/store'};
+const page = {coverage, revision:'revision-1', sessions:Array.from({length:20},(_,i)=>{
+ const id=(i+1).toString(16).padStart(16,'0');
+ return {id:`s.${id}.${'a'.repeat(16)}`,matched_count:null,matched_ids:[`e.${id}.${'a'.repeat(16)}.a.0.${'b'.repeat(16)}`]};
+})};
+const query = (transport,at,finished_at) => ({...run,at,finished_at,text:'research',state:'parity',transport,
+ limit:20,count:false,selector:{collection:'sessions',text:'research',limit:20,count:false},result:structuredClone(page)});
+const adjacent = [query('cli','2026-10-08T00:00:02.000Z','2026-10-08T00:00:02.500Z'),
+ query('rpc','2026-10-08T00:00:02.501Z','2026-10-08T00:00:03.000Z')];
+const identities = pair => pair.map(q=>[pageIdentity(q.result,{allowAuditPending:true}),
+ matchedRawFocus({...q,raw_focus_id:q.result.sessions[0].matched_ids[0]},{liveAudit:true}),'d'.repeat(64)]);
+const check = (pair,values=identities(pair)) => verifyAdjacentTransportPair(pair,run,'research',values);
+check(adjacent);
+assert.throws(()=>verifyAdjacentTransportPair([],run,'research',[]),/missing/);
+for (const mutate of [pair=>pair[1].pid++, pair=>pair[1].state='cold',
+ pair=>pair[1].selector.limit=1, pair=>pair[1].result.sessions.pop(),
+ pair=>pair[1].result.revision=undefined, pair=>pair[1].finished_at='invalid',
+ pair=>pair[1].at='2026-10-08T00:00:01.999Z',
+ pair=>pair[1].at='2026-10-08T00:00:05.000Z']) {
+ const pair=structuredClone(adjacent);mutate(pair);
+ assert.throws(()=>check(pair),/instance|window|adjacently/, 'Reject incoherent observational input.');
+}
+const different = structuredClone(adjacent);
+different[1].result.sessions[0].matched_ids[0]=different[1].result.sessions[0].matched_ids[0].replace('.a.0.','.c.0.');
+assert.throws(()=>check(different),/identities or raw/);
+const rawMismatch=identities(adjacent);rawMismatch[1][2]='e'.repeat(64);
+assert.throws(()=>check(adjacent,rawMismatch),/identities or raw/);
+console.log('Adjacent parity requires one instance, exact selectors, all 20 members/references and raw, with sealed ordered timestamps.');

@@ -23,6 +23,27 @@ export function matchedRawFocus(query, {liveAudit = false} = {}) {
  return focus;
 }
 
+// Cold observations measure separate app starts. Transport parity needs an
+// adjacent pair from one live instance, with no member/reference tolerance.
+export function verifyAdjacentTransportPair(pair, run, text, identities) {
+ const time = value => typeof value === 'string' && value.endsWith('Z') ? Date.parse(value) : NaN;
+ requireProof(pair.length === 2 && identities.length === 2, 'Adjacent transport pair is missing.');
+ const [cli, rpc] = pair;
+ requireProof(Number.isSafeInteger(run?.pid) && run.pid > 0 && run.endpoint === 'http://127.0.0.1:8642' &&
+  Number.isFinite(time(run.started_at)) && time(run.listener_at) >= time(run.started_at), 'Actual parity instance is missing.');
+ for (const [i, q] of pair.entries()) {
+  requireProof(q?.transport === ['cli','rpc'][i] && q.state === 'parity' && q.text === text &&
+   q.pid === run.pid && q.binary_sha256 === run.binary_sha256 && q.input_sha256 === run.input_sha256 &&
+   q.database_path === run.database_path && q.limit === 20 && q.count === false &&
+   JSON.stringify(q.selector) === JSON.stringify({collection:'sessions',text,limit:20,count:false}) &&
+   q.result?.sessions?.length === 20 && typeof q.result.revision === 'string' && q.result.revision.length > 0 &&
+   time(q.at) >= time(run.listener_at) && time(q.finished_at) >= time(q.at), 'Adjacent query selectors/instance/window differ.');
+ }
+ const gap = time(rpc.at) - time(cli.finished_at);
+ requireProof(gap >= 0 && gap <= 2000, 'Transport pair was not observed adjacently.');
+ requireProof(JSON.stringify(identities[0]) === JSON.stringify(identities[1]), 'Adjacent CLI/RPC identities or raw differ.');
+}
+
 export function verifySourceBlockUpgrade(root,p) {
  const read = ref => sealedReceipt(root,ref), json = ref => JSON.parse(read(ref));
  const history=join(homedir(),'Library/Application Support/AgentLoad/history.jsonl'), database=history+'.trajectory/trajectory.sqlite';
@@ -84,16 +105,31 @@ export function verifySourceBlockUpgrade(root,p) {
  const catalog=json(p.source_catalog);
  requireProof(catalog.database_path===database && catalog.input_sha256===p.input_sha256 && Array.isArray(catalog.sources),'Source catalog is unbound.');
  const queries=p.queries.map(json);
+ const queryIdentity = (q,text,state,transport) => {
+  requireProof(q && q.text===text && q.state===state && q.transport===transport && q.binary_sha256===p.binary_sha256 && q.input_sha256===p.input_sha256 && q.database_path===database && q.limit===20 && q.count===false && !q.error && !q.result?.error && Number.isFinite(q.elapsed_ms) && q.elapsed_ms>=0 && q.elapsed_ms<6000 && sameFile(q.target_file,after.file),`Real ${text}/${state}/${transport} query failed.`);
+  const identities=pageIdentity(q.result,{allowAuditPending:liveAudit}), raw=json(q.raw);
+  requireProof(raw.binary_sha256===p.binary_sha256 && !raw.error,'Actual raw evidence is unbound.');
+  const focus = matchedRawFocus(q, {liveAudit});
+  return [identities,focus,verifyRaw(raw,focus,catalog.sources)];
+ };
  for(const text of ['research','bagakit-researcher']) for(const state of ['cold','warm']) {
   const pair=['cli','rpc'].map(transport=>{
    const q=queries.find(x=>x.text===text&&x.state===state&&x.transport===transport);
-   requireProof(q && q.binary_sha256===p.binary_sha256 && q.input_sha256===p.input_sha256 && q.database_path===database && q.limit===20 && q.count===false && !q.error && !q.result?.error && Number.isFinite(q.elapsed_ms) && q.elapsed_ms>=0 && q.elapsed_ms<6000 && sameFile(q.target_file,after.file),`Real ${text}/${state}/${transport} query failed.`);
-   const identities=pageIdentity(q.result,{allowAuditPending:liveAudit}), raw=json(q.raw);
-   requireProof(raw.binary_sha256===p.binary_sha256 && !raw.error,'Actual raw evidence is unbound.');
-   const focus = matchedRawFocus(q, {liveAudit});
-   return [identities,focus,verifyRaw(raw,focus,catalog.sources)];
+   return queryIdentity(q,text,state,transport);
   });
-  requireProof(JSON.stringify(pair[0])===JSON.stringify(pair[1]),'Actual CLI/RPC identities or raw differ.');
+  if(!liveAudit) requireProof(JSON.stringify(pair[0])===JSON.stringify(pair[1]),'Actual CLI/RPC identities or raw differ.');
+ }
+ if(liveAudit) {
+  requireProof(Array.isArray(p.transport_parity), 'Adjacent live transport evidence is missing.');
+  const parity=p.transport_parity.map(json);
+  for(const text of ['research','bagakit-researcher']) {
+   const pair=['cli','rpc'].map(transport=>parity.find(q=>q.text===text&&q.transport===transport));
+   const identities=pair.map((q,i)=>queryIdentity(q,text,'parity',['cli','rpc'][i]));
+   requireProof(pair[0].launch?.sha256===pair[1].launch?.sha256, 'Transport parity crossed app instances.');
+   const run=json(pair[0].launch);
+   requireProof(JSON.stringify(run)===JSON.stringify(json(pair[1].launch)) && run.history_file===history, 'Parity launch used another history owner.');
+   verifyAdjacentTransportPair(pair,run,text,identities);
+  }
  }
  const counts=p.explicit_counts.map(json);
  for(const text of ['research','bagakit-researcher']) {
