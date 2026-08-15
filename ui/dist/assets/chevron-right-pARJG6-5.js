@@ -1,1 +1,0 @@
-import{U as e}from"./index-kuiY6GJU.js";var t=e(`chevron-right`,[[`path`,{d:`m9 18 6-6-6-6`,key:`mthhwq`}]]);export{t};

@@ -94,6 +94,10 @@ semantic layer before visual polish is accepted.
 - Keep the first highlighted match near the start of the excerpt so it remains
   visible within a two-line preview at Popover width. Keyboard hints must retain
   contrast in both themes, including inside the primary search button.
+- Keep knowledge search compact: the search hint and advanced-filter disclosure
+  share one row, and the context-reading action sits beside the result title.
+  Result metadata takes a separate row only when it contains recorded facts.
+  Reduce chrome and spacing while preserving readable two-line source excerpts.
 - Episode details have one navigation group: details, execution and relations.
   Source lines and event IDs are disclosed in execution. Keep evidence coverage
   and validation limits readable in details.
