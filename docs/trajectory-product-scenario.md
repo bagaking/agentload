@@ -70,6 +70,28 @@
 CLI 与 Popover 通过 loopback JSON-RPC 消费同一服务。最小流程是 query 找 ID、
 get 读有界证据、watch 跟踪新观察；明确沉淀经验时 annotate 写本地记录。
 
+Agent 做事前先查旧经历：
+
+1. 用问题中的词查 sessions，读命中原句，按 `next` 继续找；需要时换词或按工具、
+   Skill 查询。它是精确文本与结构查询，不是语义问答。
+2. 用返回的 SESSION_ID 查询 knowledge，分别看候选、验证和反例。指定会话
+   会先限定分析来源，避免无关历史消耗经验扫描预算。
+3. 用记录中的行动/回执 EVENT_ID 读取前后文与 raw。读取候选详情时带上它的
+   SESSION_ID；来源条件和验证范围未提供时保留未知。
+4. 将本次重新验证的条件与结果作为独立 verification 或 counterexample 写入，
+   关联候选并提供 `target_session_id`。旧候选不自动升级为通用结论。
+
+```bash
+agentload traj query sessions --text Proxy --limit 4 --format json
+agentload traj query knowledge --session SESSION_ID --state active --format json
+agentload traj get KNOWLEDGE_ID --session SESSION_ID --format json
+agentload traj get EVENT_ID --around 3 --raw --format json
+```
+
+该流程允许查询“以前做过什么、哪里失败、有哪些报告过的验证”；不能保证日志
+自动记录了所有正确做法。无命中、来源缺失和分析预算不足要分别读取 coverage。
+服务提供共同接口，接入它的 Agent 仍需在自己的任务流程中主动调用。
+
 ```bash
 agentload traj access on
 agentload traj query sessions --text Proxy --format json

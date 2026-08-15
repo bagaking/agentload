@@ -414,6 +414,34 @@ the reserve is restored. This is distinct from a source-change error.
 
 ### Evidence, views and continuation
 
+Knowledge queries match their authored/derived statement or the text/tool
+arguments of a linked, currently authorized source event. Source text and
+tool/skill/entity conditions must match the same event; evidence from separate
+events is not combined to satisfy that conjunction. Statement-text matches may
+use a linked event to satisfy the source conditions.
+
+For bounded experience analysis, first find relevant sessions, then query
+`knowledge` with `session_id` (or restrict the vendor with `agent`). These
+selectors apply before the derivation scan budget. For a deterministic `k.`
+record, `traj.get` accepts an optional `session_id` / CLI `get --session` to
+recompute it within that source scope. This parameter is rejected for other
+object types. A knowledge record whose sources do not include that session is
+not returned. Annotation creation for verification/counterexample accepts
+`target_session_id` to resolve a deterministic candidate in the same bounded
+scope; it is invalid without a target. Native relations outside that scope
+remain a coverage gap. No-match under incomplete coverage is not a claim that
+the work has never been done. These changes await runtime acceptance.
+
+Verification/counterexample links retain `target_session_id` when the target's
+scope is supplied or all its sources share one session. A target outside the
+current authorized source set/derivation scope, or absent from an incomplete analysis, has link
+status `unavailable` with `knowledge_target_unresolved`. It is not reported as
+`missing`. Use the retained ID and session to read the target explicitly. A
+link does not change the candidate's verification or task-completion status.
+Links also retain the target's known `target_origin` at creation. A confirmed
+deletion from the annotation store remains `missing` even if source analysis is
+incomplete. Historical links lacking this fact retain unknown origin.
+
 IDs are opaque service identities. Event locators bind source/generation,
 physical line, byte offset/length, block and digest. Source replacement,
 truncation or changed raw records reject old locators rather than point to new

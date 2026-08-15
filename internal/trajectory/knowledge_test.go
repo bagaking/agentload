@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	bolt "go.etcd.io/bbolt"
 )
@@ -29,6 +30,97 @@ func createKnowledge(t *testing.T, s *Service, eventID, kind, text, target strin
 		t.Fatalf("annotation: %+v %v", r, err)
 	}
 	return *r.Record
+}
+
+func TestTrajectoryKnowledgeSearchLinkedTextWithoutCrossEventConjunction(t *testing.T) {
+	body := request("specific-source-needle") + call("c1") + result("c1")
+	s, path := fixture(t, body)
+	events := knowledgeEvents(t, s)
+	created, err := s.Annotate(context.Background(), snapshot.TrajectoryAnnotationParams{Operation: "create", Kind: "candidate", SourceIDs: []string{events[0].ID, events[1].ID}, Text: "Locally authored lesson"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		q    snapshot.TrajectorySelector
+		want int
+	}{
+		{snapshot.TrajectorySelector{Text: "specific-source-needle"}, 1},
+		{snapshot.TrajectorySelector{Text: "specific-source-needle", Tool: "exec_command"}, 0},
+		{snapshot.TrajectorySelector{Text: "curl", Tool: "exec_command"}, 1},
+		{snapshot.TrajectorySelector{Text: "Locally authored", Tool: "exec_command"}, 1},
+		{snapshot.TrajectorySelector{Text: "specific-source-needle", Agent: "claude"}, 0},
+	} {
+		q, err := s.QueryKnowledge(context.Background(), tc.q)
+		if err != nil || len(q.Knowledge) != tc.want || tc.want > 0 && q.Knowledge[0].ID != created.Record.ID {
+			t.Fatalf("source/statement conjunction %+v: %+v %v", tc.q, q, err)
+		}
+	}
+	if _, err := s.Get(context.Background(), snapshot.TrajectoryGetParams{ID: events[0].ID, SessionID: events[0].SessionID}); !errors.Is(err, ErrInvalid) {
+		t.Fatal("knowledge scope accepted for a raw event", err)
+	}
+	for _, p := range []snapshot.TrajectoryAnnotationParams{
+		{Operation: "create", Kind: "candidate", SourceIDs: []string{events[0].ID}, Text: "No target", TargetSessionID: events[0].SessionID},
+		{Operation: "create", Kind: "verification", SourceIDs: []string{events[0].ID}, Text: "Invalid scope", TargetID: created.Record.ID, TargetSessionID: "not-a-session"},
+		{Operation: "withdraw", ID: created.Record.ID, TargetSessionID: events[0].SessionID},
+	} {
+		if err := ValidateAnnotationParams(p); !errors.Is(err, ErrInvalid) {
+			t.Fatal("invalid target scope accepted", p, err)
+		}
+	}
+	if err := os.WriteFile(path, []byte(strings.ReplaceAll(body, "specific-source-needle", "changed-source")), 0600); err != nil {
+		t.Fatal(err)
+	}
+	q, err := s.QueryKnowledge(context.Background(), snapshot.TrajectorySelector{Text: "specific-source-needle"})
+	if err != nil || len(q.Knowledge) != 0 || q.Coverage.Complete || !strings.Contains(strings.Join(q.Coverage.Gaps, " "), "knowledge_source_stale") {
+		t.Fatal("missing text evidence was presented as a complete no-match", q, err)
+	}
+}
+
+func TestTrajectoryKnowledgeEvidenceReadCancelsWhileConnectionIsOccupied(t *testing.T) {
+	s, _ := fixture(t, request("source evidence"))
+	event := knowledgeEvents(t, s)[0]
+	states, _, _, err := s.knowledgeCollect(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.store.db.SetMaxOpenConns(1)
+	conn, err := s.store.db.Conn(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		_, err := s.knowledgeEvent(ctx, states[0], event.ID)
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatal("lost caller cancellation", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("evidence lookup ignored caller deadline")
+	}
+}
+
+func TestTrajectoryKnowledgeDeletedAuthoredTargetDoesNotRequireCompleteSourceAnalysis(t *testing.T) {
+	s, _ := fixture(t, request("recorded source")+`{"unfinished":`)
+	event := knowledgeEvents(t, s)[0]
+	candidate := createKnowledge(t, s, event.ID, "candidate", "Authored candidate", "", nil)
+	verification := createKnowledge(t, s, event.ID, "verification", "Reported observation", candidate.ID, nil)
+	if verification.Links[0].TargetOrigin != "annotation" {
+		t.Fatal("target's known origin was not retained", verification)
+	}
+	if _, err := s.Annotate(context.Background(), snapshot.TrajectoryAnnotationParams{Operation: "delete", ID: candidate.ID}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.GetKnowledge(context.Background(), snapshot.TrajectoryGetParams{ID: verification.ID, SessionID: event.SessionID})
+	if err != nil || got.Knowledge == nil || got.Knowledge.Links[0].Status != "missing" || got.Coverage.Complete {
+		t.Fatal("confirmed authored deletion was confused with unexamined evidence", got, err)
+	}
 }
 
 func TestTrajectoryAnnotationsScopedIndependentRecords(t *testing.T) {
@@ -329,7 +421,7 @@ func TestTrajectoryKnowledgeCoverageAndResidencyBounds(t *testing.T) {
 		cov := coverage("source facts")
 		for _, e := range all {
 			record := snapshot.TrajectoryKnowledge{Sources: []snapshot.TrajectoryKnowledgeSource{{EventID: e.ID, SessionID: e.SessionID, Agent: "codex", Source: e.Source}}}
-			got, include := s.hydrateKnowledge(context.Background(), tx, states, allowed, record, snapshot.TrajectorySelector{}, cache, nil, &cov)
+			got, include := s.hydrateKnowledge(context.Background(), tx, states, allowed, record, snapshot.TrajectorySelector{}, cache, nil, false, &cov)
 			if !include || got.EvidenceState != "valid" {
 				t.Fatalf("cache saturation lost valid evidence: %+v", got)
 			}

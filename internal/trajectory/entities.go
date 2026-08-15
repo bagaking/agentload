@@ -678,7 +678,7 @@ func entityTextMatches(o snapshot.TrajectoryEntityOccurrence, query string) bool
 
 func (s *Service) GetEntity(ctx context.Context, p snapshot.TrajectoryGetParams) (snapshot.TrajectoryGetResult, error) {
 	out := snapshot.TrajectoryGetResult{FocusID: p.ID, Events: []snapshot.TrajectoryEvent{}, ByteLimit: MaxSliceBytes}
-	if p.Raw || p.RawOffset != 0 || p.MemberOffset > 0 || p.Around < 0 || p.Around > 5 || p.MaxBytes < 0 || p.MaxBytes > MaxSliceBytes || p.View != "" && p.View != "details" && p.View != "slice" {
+	if p.SessionID != "" || p.Raw || p.RawOffset != 0 || p.MemberOffset > 0 || p.Around < 0 || p.Around > 5 || p.MaxBytes < 0 || p.MaxBytes > MaxSliceBytes || p.View != "" && p.View != "details" && p.View != "slice" {
 		return out, ErrInvalid
 	}
 	if p.MaxBytes > 0 {

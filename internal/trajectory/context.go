@@ -439,6 +439,9 @@ func (s *Service) contextManifestLocked(ctx context.Context, states []*sourceSta
 }
 
 func (s *Service) GetContext(ctx context.Context, p snapshot.TrajectoryGetParams) (snapshot.TrajectoryContextGetResult, error) {
+	if p.SessionID != "" {
+		return snapshot.TrajectoryContextGetResult{}, ErrInvalid
+	}
 	if err := s.lockOperation(ctx); err != nil {
 		return snapshot.TrajectoryContextGetResult{}, err
 	}

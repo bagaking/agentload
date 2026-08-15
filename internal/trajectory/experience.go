@@ -183,18 +183,24 @@ func experienceRecord(first, second experienceAction, basis string, relation *sn
 	return r
 }
 
+func experienceSourceSelected(st *sourceState, q snapshot.TrajectorySelector) bool {
+	return (q.Agent == "" || st.Agent == q.Agent) && (q.SessionID == "" || sessionID(st) == q.SessionID)
+}
+
 // deriveExperiences runs under opMu against one authorized source snapshot.
 // Only source coordinates and a bounded argument equivalence key are retained;
 // source bodies are validated and decoded locally without being persisted.
-func (s *Service) deriveExperiences(ctx context.Context, states []*sourceState, cov *snapshot.TrajectoryCoverage) ([]snapshot.TrajectoryKnowledge, error) {
+func (s *Service) deriveExperiences(ctx context.Context, states []*sourceState, q snapshot.TrajectorySelector, cov *snapshot.TrajectoryCoverage) ([]snapshot.TrajectoryKnowledge, error) {
 	if s.store == nil {
 		return nil, nil
 	}
 	actions := []experienceAction{}
 	references := map[string]experienceReference{}
 	referenceComplete, scanned, rawBytes, indexBytes := true, 0, 0, 0
-	var err error
 	for _, st := range states {
+		if !experienceSourceSelected(st, q) {
+			continue
+		}
 		if len(st.Agent) > 80 {
 			gap(cov, "experience_native_identity_limit")
 			continue
@@ -203,7 +209,7 @@ func (s *Service) deriveExperiences(ctx context.Context, states []*sourceState, 
 			gap(cov, "experience_source_coverage_incomplete")
 			continue
 		}
-		err = s.store.walk(ctx, st, func(e snapshot.TrajectoryEvent, logicalSize int) error {
+		err := s.store.walk(ctx, st, func(e snapshot.TrajectoryEvent, logicalSize int) error {
 			if err := ctx.Err(); err != nil {
 				return err
 			}
@@ -324,12 +330,9 @@ func (s *Service) deriveExperiences(ctx context.Context, states []*sourceState, 
 		if err != nil && !errors.Is(err, io.EOF) {
 			return nil, err
 		}
-		if scanned >= maxExperienceEvents || indexBytes >= maxExperienceIndexBytes || errors.Is(err, io.EOF) {
+		if errors.Is(err, io.EOF) {
 			break
 		}
-	}
-	if err != nil {
-		return nil, err
 	}
 	stableActions := actions[:0]
 	for _, a := range actions {
@@ -414,6 +417,18 @@ func (s *Service) deriveExperiences(ctx context.Context, states []*sourceState, 
 			for _, st := range states {
 				if !referenceSource(relation.Target, a.source, st) {
 					continue
+				}
+				// Retain the full source catalog for reference scope checks. An
+				// unexamined external source cannot establish a unique target.
+				if !experienceSourceSelected(st, q) {
+					gap(cov, "experience_relation_outside_scope")
+					matched = -2
+					break
+				}
+				if !st.checkpoint.Coverage.Complete {
+					gap(cov, "experience_relation_coverage_incomplete")
+					matched = -2
+					break
 				}
 				ref, ok := references[experienceReferenceKey(st, relation.Target.Kind, relation.Target.ID)]
 				if !ok {

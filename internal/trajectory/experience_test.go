@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
 
@@ -38,6 +39,211 @@ func experienceClaudeResult(id string, outcome *bool) string {
 }
 
 func experienceBool(value bool) *bool { return &value }
+
+type experienceCountingDecoder struct {
+	Decoder
+	reads atomic.Int64
+}
+
+func (d *experienceCountingDecoder) Decode(raw []byte, ctx DecodeContext) ([]snapshot.TrajectoryEvent, error) {
+	d.reads.Add(1)
+	return d.Decoder.Decode(raw, ctx)
+}
+
+func TestTrajectoryExperienceSessionScopeSurvivesReopen(t *testing.T) {
+	root := t.TempDir()
+	decoders := []*experienceCountingDecoder{{Decoder: ClaudeDecoder{}}, {Decoder: ClaudeDecoder{}}}
+	sources := []Source{}
+	body := experienceClaudeCall("a", "", `{"command":"inspect"}`) + experienceClaudeResult("a", experienceBool(true)) + experienceClaudeCall("b", "result-a", `{"command":"inspect differently"}`) + experienceClaudeResult("b", experienceBool(false))
+	for i := range decoders {
+		path := filepath.Join(root, fmt.Sprintf("source-%d.jsonl", i))
+		if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+		sources = append(sources, Source{Agent: "claude", Path: path, Decoder: decoders[i]})
+	}
+	provider := func(context.Context) SourceSet {
+		return SourceSet{Sources: sources, Coverage: coverage("scope fixture")}
+	}
+	path := filepath.Join(root, "index.bbolt")
+	s := NewPersistent(provider, path)
+	t.Cleanup(func() { _ = s.Close() })
+	searchTestPreparedQuery(t, s, snapshot.TrajectorySelector{Collection: "events"})
+	states, _, _, err := s.knowledgeCollect(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var session string
+	for _, st := range states {
+		if st.Path == sources[1].Path {
+			session = sessionID(st)
+		}
+	}
+	if session == "" {
+		t.Fatal("selected source missing")
+	}
+	before := decoders[0].reads.Load()
+	q := experienceQuery(t, s, snapshot.TrajectorySelector{SessionID: session})
+	if len(q.Knowledge) != 1 || decoders[0].reads.Load() != before {
+		t.Fatalf("unselected history consumed analysis work: %+v reads=%d", q, decoders[0].reads.Load()-before)
+	}
+	record := q.Knowledge[0]
+	if record.Experience.Basis != "native_relation" || record.Sources[0].SessionID != session {
+		t.Fatal("local native reference lost its scope", record)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s = NewPersistent(provider, path)
+	got, err := s.GetKnowledge(context.Background(), snapshot.TrajectoryGetParams{ID: record.ID, SessionID: session})
+	if err != nil || got.Knowledge == nil || got.Knowledge.ID != record.ID || decoders[0].reads.Load() != before {
+		t.Fatalf("scoped read depends on global scan/cache: %+v %v", got, err)
+	}
+	created, err := s.Annotate(context.Background(), snapshot.TrajectoryAnnotationParams{Operation: "create", Kind: "verification", SourceIDs: []string{record.Sources[3].EventID}, Text: "Observed again in the stated fixture", TargetID: record.ID, TargetSessionID: session})
+	if err != nil || created.Record == nil || created.Record.Links[0].TargetID != record.ID || decoders[0].reads.Load() != before {
+		t.Fatalf("scoped candidate target not reproducible: %+v %v", created, err)
+	}
+	wrong := "s." + sourceID(sources[0]) + "." + strings.Split(session, ".")[2]
+	if _, err := s.GetKnowledge(context.Background(), snapshot.TrajectoryGetParams{ID: record.ID, SessionID: wrong}); !errors.Is(err, ErrNotFound) {
+		t.Fatal("wrong scope read a candidate", err)
+	}
+	// A verification can refer to a candidate from a different session. Its
+	// lookup scope must survive reopen, and a local query must not call it lost.
+	var otherSession string
+	for _, st := range states {
+		if st.Path == sources[0].Path {
+			otherSession = sessionID(st)
+		}
+	}
+	other := experienceQuery(t, s, snapshot.TrajectorySelector{SessionID: otherSession})
+	if len(other.Knowledge) != 1 {
+		t.Fatal("other source candidate absent", other)
+	}
+	cross, err := s.Annotate(context.Background(), snapshot.TrajectoryAnnotationParams{Operation: "create", Kind: "verification", SourceIDs: []string{other.Knowledge[0].Sources[3].EventID}, Text: "Independent scoped observation", TargetID: record.ID, TargetSessionID: session})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s = NewPersistent(provider, path)
+	local := experienceQuery(t, s, snapshot.TrajectorySelector{SessionID: otherSession, Kind: "verification"})
+	if len(local.Knowledge) != 1 || local.Knowledge[0].ID != cross.Record.ID || local.Knowledge[0].Links[0].TargetSessionID != session || local.Knowledge[0].Links[0].Status != "unavailable" || !strings.Contains(strings.Join(local.Coverage.Gaps, " "), "knowledge_target_unresolved") {
+		t.Fatal("cross-session target lost its lookup scope or was called missing", local)
+	}
+	resolved, err := s.GetKnowledge(context.Background(), snapshot.TrajectoryGetParams{ID: record.ID, SessionID: local.Knowledge[0].Links[0].TargetSessionID})
+	if err != nil || resolved.Knowledge == nil || resolved.Knowledge.ID != record.ID {
+		t.Fatal("retained target scope cannot recover the candidate", resolved, err)
+	}
+}
+
+func TestTrajectoryExperienceExternalReferenceIsNotLocallyUnique(t *testing.T) {
+	action := func(id, kind, outcome, command string) snapshot.TrajectoryEvent {
+		e := relationEvent(id, "")
+		e.Kind, e.Outcome = kind, outcome
+		e.Tool = &snapshot.TrajectoryTool{CallID: strings.TrimSuffix(id, "-result")}
+		if kind == "tool_call" {
+			e.Tool.Name = "exec_command"
+			e.Tool.Arguments, _ = json.Marshal(map[string]string{"cmd": command})
+		} else {
+			e.Attention = &snapshot.TrajectoryAttentionEvidence{OutcomeField: "/events/0/outcome"}
+		}
+		return e
+	}
+	first := relationRecord(action("a", "tool_call", "", "first")) + relationRecord(action("a-result", "tool_result", "error", ""))
+	secondCall := action("b", "tool_call", "", "changed")
+	secondCall.Evidence.Relations = []snapshot.TrajectoryRelationEvidence{{Kind: "parent", NativeField: "/events/0/evidence/relations", Target: snapshot.TrajectoryReference{Kind: "native_envelope", ID: "a-result", SessionNativeID: "native-source-0"}}}
+	second := relationRecord(secondCall) + relationRecord(action("b-result", "tool_result", "not_error", ""))
+	s, paths := relationService(t, first, second)
+	all := experienceQuery(t, s, snapshot.TrajectorySelector{})
+	if len(all.Knowledge) != 1 || all.Knowledge[0].Experience.Scope.Kind != "native_relation" {
+		t.Fatal("explicit cross-source sequence missing", all)
+	}
+	states, _, _, err := s.knowledgeCollect(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, st := range states {
+		if st.Path != paths[1] {
+			continue
+		}
+		local := experienceQuery(t, s, snapshot.TrajectorySelector{SessionID: sessionID(st)})
+		if len(local.Knowledge) != 0 || !strings.Contains(strings.Join(local.Coverage.Gaps, " "), "experience_relation_outside_scope") {
+			t.Fatal("unexamined external reference was silently treated as absent/unique", local)
+		}
+	}
+}
+
+func TestTrajectoryExperienceScanLimitReturnsEvidenceAndCoverage(t *testing.T) {
+	var body strings.Builder
+	body.WriteString(experienceClaudeCall("a", "", `{"command":"inspect"}`))
+	body.WriteString(experienceClaudeResult("a", experienceBool(true)))
+	body.WriteString(experienceClaudeCall("b", "", `{"command":"inspect"}`))
+	body.WriteString(experienceClaudeResult("b", experienceBool(false)))
+	// Each physical record remains below the decoder limit, with two short
+	// terms and no entity truncation. Only the analysis byte budget is hit.
+	text := "filler" + strings.Repeat(" ", 16*1024-32) + "end"
+	for i := 0; i <= maxExperienceIndexBytes/len(text); i++ {
+		body.WriteString(experienceClaudeRecord(fmt.Sprintf("filler-%d", i), "", map[string]any{"type": "text", "text": text}))
+	}
+	s := attentionDecoderFixture(t, body.String(), "claude", ClaudeDecoder{})
+	searchTestPreparedQuery(t, s, snapshot.TrajectorySelector{Collection: "events", Limit: 1})
+	q := experienceQuery(t, s, snapshot.TrajectorySelector{})
+	if len(q.Knowledge) != 1 || q.Coverage.Complete || !strings.Contains(strings.Join(q.Coverage.Gaps, " "), "experience_index_byte_limit") {
+		t.Fatalf("budget stop lost prior evidence or its gap: %+v", q)
+	}
+	states, _, _, err := s.knowledgeCollect(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, err := s.knowledgeEvent(context.Background(), states[0], q.Knowledge[0].Sources[0].EventID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	note := createKnowledge(t, s, first.ID, "observation", "Authored note remains readable after the scan limit", "", nil)
+	got := experienceQuery(t, s, snapshot.TrajectorySelector{Kind: "observation"})
+	if len(got.Knowledge) != 1 || got.Knowledge[0].ID != note.ID || got.Coverage.Complete {
+		t.Fatal("bounded derivation prevented authored note retrieval", got)
+	}
+}
+
+func TestTrajectoryExperienceIncompleteReferenceSourceCannotProveUniqueness(t *testing.T) {
+	action := func(id, kind, outcome, command string) snapshot.TrajectoryEvent {
+		e := relationEvent(id, "")
+		e.Kind, e.Outcome = kind, outcome
+		e.Tool = &snapshot.TrajectoryTool{CallID: strings.TrimSuffix(id, "-result")}
+		if kind == "tool_call" {
+			e.Tool.Name = "exec_command"
+			e.Tool.Arguments, _ = json.Marshal(map[string]string{"cmd": command})
+		} else {
+			e.Attention = &snapshot.TrajectoryAttentionEvidence{OutcomeField: "/events/0/outcome"}
+		}
+		return e
+	}
+	first := relationRecord(action("a", "tool_call", "", "first")) + relationRecord(action("a-result", "tool_result", "error", ""))
+	secondCall := action("b", "tool_call", "", "changed")
+	secondCall.Evidence.Relations = []snapshot.TrajectoryRelationEvidence{{Kind: "parent", NativeField: "/events/0/evidence/relations", Target: snapshot.TrajectoryReference{Kind: "native_envelope", ID: "a-result", SessionNativeID: "shared-native-session"}}}
+	second := relationRecord(secondCall) + relationRecord(action("b-result", "tool_result", "not_error", ""))
+	s, _ := relationService(t, first, first+`{"unfinished":`, second)
+	states, _, cov, err := s.knowledgeCollect(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	partial := false
+	for _, st := range states {
+		if st.NativeID == "native-source-0" || st.NativeID == "native-source-1" {
+			st.NativeID = "shared-native-session"
+			partial = partial || !st.checkpoint.Coverage.Complete
+		}
+	}
+	if !partial {
+		t.Fatal("fixture must include an unscanned partial source")
+	}
+	records, err := s.deriveExperiences(context.Background(), states, snapshot.TrajectorySelector{}, &cov)
+	if err != nil || len(records) != 0 || !strings.Contains(strings.Join(cov.Gaps, " "), "experience_relation_coverage_incomplete") {
+		t.Fatalf("unexamined duplicate was excluded from uniqueness: %+v %+v %v", records, cov, err)
+	}
+}
 
 func experienceQuery(t *testing.T, s *Service, q snapshot.TrajectorySelector) snapshot.TrajectoryQueryResult {
 	t.Helper()
@@ -226,7 +432,7 @@ func TestTrajectoryExperienceWithdrawalMutationAndExplicitAnnotationLinks(t *tes
 		t.Fatalf("source withdrawal lost authored notes or retained derived body: %+v", q)
 	}
 	for _, note := range q.Knowledge {
-		if note.Origin != "annotation" || note.EvidenceState != "unavailable" || note.Links[0].Status != "missing" {
+		if note.Origin != "annotation" || note.EvidenceState != "unavailable" || note.Links[0].Status != "unavailable" || !strings.Contains(strings.Join(q.Coverage.Gaps, " "), "knowledge_target_unresolved") {
 			t.Fatalf("withdrawn source semantics: %+v", note)
 		}
 	}
@@ -297,11 +503,11 @@ func TestTrajectoryExperiencePaginationVersionAndBounds(t *testing.T) {
 	var a experienceAction
 	q := experienceQuery(t, s, snapshot.TrajectorySelector{Limit: 1})
 	step := q.Knowledge[0].Experience.Steps[0]
-	a.call, err = s.knowledgeEvent(states[0], step.CallEventID)
+	a.call, err = s.knowledgeEvent(context.Background(), states[0], step.CallEventID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.result, err = s.knowledgeEvent(states[0], step.ResultEventID)
+	a.result, err = s.knowledgeEvent(context.Background(), states[0], step.ResultEventID)
 	if err != nil {
 		t.Fatal(err)
 	}

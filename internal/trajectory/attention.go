@@ -596,7 +596,7 @@ func (s *Service) GetAttention(ctx context.Context, p snapshot.TrajectoryGetPara
 	}
 	defer s.opMu.Unlock()
 	out := snapshot.TrajectoryAttentionGetResult{FocusID: p.ID, ByteLimit: MaxSliceBytes, Rules: attentionRules()}
-	if p.ID == "" || len(p.ID) > 256 || p.Raw || p.RawOffset != 0 || p.MemberOffset != 0 || p.Around != 0 || p.MaxBytes < 0 || p.MaxBytes > MaxSliceBytes || (p.View != "" && p.View != "attention") {
+	if p.SessionID != "" || p.ID == "" || len(p.ID) > 256 || p.Raw || p.RawOffset != 0 || p.MemberOffset != 0 || p.Around != 0 || p.MaxBytes < 0 || p.MaxBytes > MaxSliceBytes || (p.View != "" && p.View != "attention") {
 		return out, ErrInvalid
 	}
 	if p.MaxBytes != 0 {

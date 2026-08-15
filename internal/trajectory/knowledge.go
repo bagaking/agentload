@@ -24,6 +24,7 @@ var annotationBucket = []byte("annotations-v1")
 const maxKnowledgeRecords = 1024
 const maxKnowledgeRecordBytes = 4096
 const maxKnowledgeQueryBytes = 64 * 1024
+const knowledgeQueryVersion = "2"
 
 type annotationMeta struct {
 	Version  int    `json:"version"`
@@ -50,7 +51,41 @@ func knowledgeID(id string) bool {
 	return err == nil
 }
 
+func knowledgeSessionID(id string) bool {
+	if id == "" {
+		return true
+	}
+	parts := strings.Split(id, ".")
+	if len(parts) != 3 || parts[0] != "s" {
+		return false
+	}
+	for _, part := range parts[1:] {
+		if len(part) != 16 {
+			return false
+		}
+		if _, err := hex.DecodeString(part); err != nil {
+			return false
+		}
+	}
+	return true
+}
+
+func knowledgeHasSession(record snapshot.TrajectoryKnowledge, session string) bool {
+	if session == "" {
+		return true
+	}
+	for _, source := range record.Sources {
+		if source.SessionID == session {
+			return true
+		}
+	}
+	return false
+}
+
 func ValidateAnnotationParams(p snapshot.TrajectoryAnnotationParams) error {
+	if !knowledgeSessionID(p.TargetSessionID) || p.TargetSessionID != "" && (p.Operation != "create" || p.TargetID == "") {
+		return ErrInvalid
+	}
 	switch p.Operation {
 	case "create":
 		if p.ID != "" || !knowledgeKind(p.Kind) || len(p.SourceIDs) < 1 || len(p.SourceIDs) > 8 || strings.TrimSpace(p.Text) == "" || len(p.Text) > 2048 || !utf8.ValidString(p.Text) {
@@ -245,8 +280,11 @@ func knowledgeState(states []*sourceState, id string) *sourceState {
 	return nil
 }
 
-func (s *Service) knowledgeEvent(st *sourceState, id string) (snapshot.TrajectoryEvent, error) {
+func (s *Service) knowledgeEvent(ctx context.Context, st *sourceState, id string) (snapshot.TrajectoryEvent, error) {
 	var event snapshot.TrajectoryEvent
+	if err := ctx.Err(); err != nil {
+		return event, err
+	}
 	_, offset, block, err := knowledgeEventLocator(id)
 	if err != nil {
 		return event, err
@@ -257,7 +295,7 @@ func (s *Service) knowledgeEvent(st *sourceState, id string) (snapshot.Trajector
 	if s.store == nil {
 		return event, errors.New("source index unavailable")
 	}
-	event, err = s.store.event(context.Background(), st, offset, block)
+	event, err = s.store.event(ctx, st, offset, block)
 	if err != nil {
 		return event, err
 	}
@@ -265,6 +303,9 @@ func (s *Service) knowledgeEvent(st *sourceState, id string) (snapshot.Trajector
 		return event, ErrStale
 	}
 	_, err = readRecord(st, event.Source)
+	if err == nil {
+		err = ctx.Err()
+	}
 	return event, err
 }
 
@@ -282,14 +323,16 @@ func (s *Service) Annotate(ctx context.Context, p snapshot.TrajectoryAnnotationP
 		return out, err
 	}
 	derived := map[string]snapshot.TrajectoryKnowledge{}
+	derivedComplete := false
 	if p.TargetID != "" {
-		records, err := s.deriveExperiences(ctx, states, &cov)
+		records, err := s.deriveExperiences(ctx, states, snapshot.TrajectorySelector{SessionID: p.TargetSessionID}, &cov)
 		if err != nil {
 			return out, err
 		}
 		for _, record := range records {
 			derived[record.ID] = record
 		}
+		derivedComplete = cov.Complete
 	}
 	err = s.annotationDB.Update(func(tx *bolt.Tx) error {
 		bucket, err := tx.CreateBucketIfNotExists(annotationBucket)
@@ -317,7 +360,7 @@ func (s *Service) Annotate(ctx context.Context, p snapshot.TrajectoryAnnotationP
 				if st == nil {
 					return ErrNotFound
 				}
-				event, err := s.knowledgeEvent(st, id)
+				event, err := s.knowledgeEvent(ctx, st, id)
 				if err != nil {
 					return err
 				}
@@ -336,11 +379,24 @@ func (s *Service) Annotate(ctx context.Context, p snapshot.TrajectoryAnnotationP
 				if target.Kind != "candidate" || target.State != "active" {
 					return fmt.Errorf("%w: active candidate target required", ErrInvalid)
 				}
+				if !knowledgeHasSession(target, p.TargetSessionID) {
+					return ErrNotFound
+				}
 				kind := "verification_of"
 				if p.Kind == "counterexample" {
 					kind = "counterexample_to"
 				}
-				record.Links = []snapshot.TrajectoryKnowledgeLink{{Kind: kind, TargetID: p.TargetID, Status: "active"}}
+				targetSession := p.TargetSessionID
+				if targetSession == "" && len(target.Sources) > 0 {
+					targetSession = target.Sources[0].SessionID
+					for _, source := range target.Sources {
+						if source.SessionID != targetSession {
+							targetSession = ""
+							break
+						}
+					}
+				}
+				record.Links = []snapshot.TrajectoryKnowledgeLink{{Kind: kind, TargetID: p.TargetID, TargetOrigin: target.Origin, TargetSessionID: targetSession, Status: "active"}}
 			}
 			meta.Count++
 		} else {
@@ -391,7 +447,7 @@ func (s *Service) Annotate(ctx context.Context, p snapshot.TrajectoryAnnotationP
 	if out.Record != nil {
 		err = s.annotationDB.View(func(tx *bolt.Tx) error {
 			cov := coverage("annotation source references")
-			record, _ := s.hydrateKnowledge(ctx, tx, states, allowed, *out.Record, snapshot.TrajectorySelector{}, map[string]knowledgeSourceCheck{}, derived, &cov)
+			record, _ := s.hydrateKnowledge(ctx, tx, states, allowed, *out.Record, snapshot.TrajectorySelector{SessionID: p.TargetSessionID}, map[string]knowledgeSourceCheck{}, derived, derivedComplete, &cov)
 			out.Record = &record
 			return nil
 		})
@@ -412,13 +468,16 @@ func knowledgeSelector(q snapshot.TrajectorySelector) (snapshot.TrajectorySelect
 		return q, err
 	}
 	q.Limit = base.Limit
+	if !knowledgeSessionID(q.SessionID) {
+		return q, ErrInvalid
+	}
 	return q, nil
 }
 
 func knowledgeRevision(states []*sourceState, meta annotationMeta, q snapshot.TrajectorySelector) string {
 	q.Cursor, q.Limit = "", 0
 	encoded, _ := json.Marshal(q)
-	return digest([]byte(sourceRevision(states) + ":" + strconv.FormatUint(meta.Revision, 10) + ":" + experienceRuleID + ":" + experienceRuleVersion + ":" + string(encoded)))
+	return digest([]byte(sourceRevision(states) + ":" + strconv.FormatUint(meta.Revision, 10) + ":" + experienceRuleID + ":" + experienceRuleVersion + ":knowledge" + knowledgeQueryVersion + ":" + string(encoded)))
 }
 
 func (s *Service) knowledgeSourceStatus(ctx context.Context, states []*sourceState, allowed map[string]Source, source snapshot.TrajectoryKnowledgeSource, q snapshot.TrajectorySelector) knowledgeSourceCheck {
@@ -438,7 +497,7 @@ func (s *Service) knowledgeSourceStatus(ctx context.Context, states []*sourceSta
 		}
 		return knowledgeSourceCheck{status: "unavailable"}
 	}
-	event, err := s.knowledgeEvent(st, source.EventID)
+	event, err := s.knowledgeEvent(ctx, st, source.EventID)
 	if err != nil {
 		if errors.Is(err, ErrStale) {
 			return knowledgeSourceCheck{status: "stale"}
@@ -453,7 +512,7 @@ func (s *Service) knowledgeSourceStatus(ctx context.Context, states []*sourceSta
 	return knowledgeSourceCheck{status: "valid", matches: matches(event, entity), entityComplete: event.EntityCoverage == nil || event.EntityCoverage.Complete, sourceComplete: st.checkpoint.Coverage.Complete}
 }
 
-func (s *Service) hydrateKnowledge(ctx context.Context, tx *bolt.Tx, states []*sourceState, allowed map[string]Source, record snapshot.TrajectoryKnowledge, q snapshot.TrajectorySelector, cache map[string]knowledgeSourceCheck, derived map[string]snapshot.TrajectoryKnowledge, cov *snapshot.TrajectoryCoverage) (snapshot.TrajectoryKnowledge, bool) {
+func (s *Service) hydrateKnowledge(ctx context.Context, tx *bolt.Tx, states []*sourceState, allowed map[string]Source, record snapshot.TrajectoryKnowledge, q snapshot.TrajectorySelector, cache map[string]knowledgeSourceCheck, derived map[string]snapshot.TrajectoryKnowledge, derivedComplete bool, cov *snapshot.TrajectoryCoverage) (snapshot.TrajectoryKnowledge, bool) {
 	valid, matched, sourceMatched := 0, false, q.Agent == "" && q.SessionID == ""
 	statuses := map[string]bool{}
 	for i := range record.Sources {
@@ -507,8 +566,32 @@ func (s *Service) hydrateKnowledge(ctx context.Context, tx *bolt.Tx, states []*s
 		if err == nil {
 			record.Links[i].Status = target.State
 		} else {
-			record.Links[i].Status = "missing"
-			gap(cov, "knowledge_target_missing")
+			// Authored targets live in the annotation store, independent of
+			// source analysis. Their confirmed deletion does not need a scan.
+			if errors.Is(err, ErrNotFound) && record.Links[i].TargetOrigin == "annotation" {
+				record.Links[i].Status = "missing"
+				gap(cov, "knowledge_target_missing")
+				continue
+			}
+			complete := errors.Is(err, ErrNotFound) && derivedComplete && (q.SessionID == "" || q.SessionID == record.Links[i].TargetSessionID)
+			parts := strings.Split(record.Links[i].TargetSessionID, ".")
+			var st *sourceState
+			if len(parts) == 3 {
+				st = knowledgeState(states, parts[1])
+			}
+			// A complete scan of other authorized sources says nothing about
+			// this target when its source is outside the current source set.
+			complete = complete && st != nil
+			if q.Agent != "" {
+				complete = complete && st != nil && st.Agent == q.Agent
+			}
+			if complete {
+				record.Links[i].Status = "missing"
+				gap(cov, "knowledge_target_missing")
+			} else {
+				record.Links[i].Status = "unavailable"
+				gap(cov, "knowledge_target_unresolved")
+			}
 		}
 	}
 	needsEntity := q.Tool != "" || q.Skill != "" || q.EntityKind != "" || q.EntityID != "" || q.Predicate != ""
@@ -531,11 +614,12 @@ func (s *Service) QueryKnowledge(ctx context.Context, q snapshot.TrajectorySelec
 		return out, err
 	}
 	mergeCoverage(&out.Coverage, sourceCoverage)
-	experiences, err := s.deriveExperiences(ctx, states, &out.Coverage)
+	experiences, err := s.deriveExperiences(ctx, states, q, &out.Coverage)
 	if err != nil {
 		return out, err
 	}
 	derived := map[string]snapshot.TrajectoryKnowledge{}
+	derivedComplete := out.Coverage.Complete
 	for _, record := range experiences {
 		derived[record.ID] = record
 	}
@@ -573,10 +657,20 @@ func (s *Service) QueryKnowledge(ctx context.Context, q snapshot.TrajectorySelec
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			if q.Kind != "" && record.Kind != q.Kind || q.State != "" && record.State != q.State || !s.knowledgeRecordTextMatches(ctx, states, record, q.Text) {
+			if q.Kind != "" && record.Kind != q.Kind || q.State != "" && record.State != q.State {
 				continue
 			}
-			record, include := s.hydrateKnowledge(ctx, tx, states, allowed, record, q, cache, derived, &out.Coverage)
+			textMatched, err := s.knowledgeRecordTextMatches(ctx, states, record, q, &out.Coverage)
+			if err != nil {
+				return err
+			}
+			if !textMatched {
+				continue
+			}
+			record, include := s.hydrateKnowledge(ctx, tx, states, allowed, record, q, cache, derived, derivedComplete, &out.Coverage)
+			if err := ctx.Err(); err != nil {
+				return err
+			}
 			if !include {
 				continue
 			}
@@ -598,7 +692,7 @@ func (s *Service) QueryKnowledge(ctx context.Context, q snapshot.TrajectorySelec
 			}
 			matched++
 		}
-		return nil
+		return ctx.Err()
 	})
 	return out, err
 }
@@ -628,32 +722,46 @@ func knowledgeTextMatches(text, query string) bool {
 	return true
 }
 
-func (s *Service) knowledgeRecordTextMatches(ctx context.Context, states []*sourceState, record snapshot.TrajectoryKnowledge, text string) bool {
-	if knowledgeTextMatches(record.Text, text) {
-		return true
+func (s *Service) knowledgeRecordTextMatches(ctx context.Context, states []*sourceState, record snapshot.TrajectoryKnowledge, q snapshot.TrajectorySelector, cov *snapshot.TrajectoryCoverage) (bool, error) {
+	if knowledgeTextMatches(record.Text, q.Text) {
+		return true, ctx.Err()
 	}
-	if record.Origin != "deterministic" {
-		return false
-	}
+	evidence := q
+	evidence.Collection, evidence.Kind, evidence.State = "events", "", ""
 	for _, source := range record.Sources {
 		if ctx.Err() != nil {
-			return false
+			return false, ctx.Err()
+		}
+		if q.Agent != "" && source.Agent != q.Agent || q.SessionID != "" && source.SessionID != q.SessionID {
+			continue
 		}
 		st := knowledgeState(states, source.Source.ID)
 		if st == nil {
+			gap(cov, "knowledge_source_unavailable")
 			continue
 		}
-		event, err := s.knowledgeEvent(st, source.EventID)
-		if err == nil && matches(event, snapshot.TrajectorySelector{Text: text}) {
-			return true
+		event, err := s.knowledgeEvent(ctx, st, source.EventID)
+		if err != nil {
+			switch {
+			case errors.Is(err, ErrStale):
+				gap(cov, "knowledge_source_stale")
+			case errors.Is(err, ErrNotFound), os.IsNotExist(err):
+				gap(cov, "knowledge_source_missing")
+			default:
+				return false, err
+			}
+			continue
+		}
+		if matches(event, evidence) {
+			return true, nil
 		}
 	}
-	return false
+	return false, ctx.Err()
 }
 
 func (s *Service) GetKnowledge(ctx context.Context, p snapshot.TrajectoryGetParams) (snapshot.TrajectoryGetResult, error) {
 	out := snapshot.TrajectoryGetResult{FocusID: p.ID, Events: []snapshot.TrajectoryEvent{}, ByteLimit: MaxSliceBytes, Coverage: coverage("local annotation and current authorized source references")}
-	if !knowledgeID(p.ID) || p.Raw || p.RawOffset != 0 || p.MemberOffset != 0 || p.Around < 0 || p.Around > 5 || p.MaxBytes < 0 || p.MaxBytes > MaxSliceBytes || p.View != "" && p.View != "slice" && p.View != "details" {
+	if !knowledgeID(p.ID) || !knowledgeSessionID(p.SessionID) || p.Raw || p.RawOffset != 0 || p.MemberOffset != 0 || p.Around < 0 || p.Around > 5 || p.MaxBytes < 0 || p.MaxBytes > MaxSliceBytes || p.View != "" && p.View != "slice" && p.View != "details" {
 		return out, ErrInvalid
 	}
 	if p.MaxBytes > 0 {
@@ -671,11 +779,12 @@ func (s *Service) GetKnowledge(ctx context.Context, p snapshot.TrajectoryGetPara
 		return out, err
 	}
 	mergeCoverage(&out.Coverage, sourceCoverage)
-	experiences, err := s.deriveExperiences(ctx, states, &out.Coverage)
+	experiences, err := s.deriveExperiences(ctx, states, snapshot.TrajectorySelector{SessionID: p.SessionID}, &out.Coverage)
 	if err != nil {
 		return out, err
 	}
 	derived := map[string]snapshot.TrajectoryKnowledge{}
+	derivedComplete := out.Coverage.Complete
 	for _, record := range experiences {
 		derived[record.ID] = record
 	}
@@ -692,7 +801,13 @@ func (s *Service) GetKnowledge(ctx context.Context, p snapshot.TrajectoryGetPara
 		if err != nil {
 			return err
 		}
-		record, _ = s.hydrateKnowledge(ctx, tx, states, allowed, record, snapshot.TrajectorySelector{}, map[string]knowledgeSourceCheck{}, derived, &out.Coverage)
+		if !knowledgeHasSession(record, p.SessionID) {
+			return ErrNotFound
+		}
+		record, _ = s.hydrateKnowledge(ctx, tx, states, allowed, record, snapshot.TrajectorySelector{SessionID: p.SessionID}, map[string]knowledgeSourceCheck{}, derived, derivedComplete, &out.Coverage)
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		if record.Origin == "deterministic" && record.EvidenceState != "valid" {
 			return ErrStale
 		}

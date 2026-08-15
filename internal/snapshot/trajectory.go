@@ -153,6 +153,7 @@ type TrajectoryQueryResult struct {
 
 type TrajectoryGetParams struct {
 	ID           string `json:"id"`
+	SessionID    string `json:"session_id,omitempty"` // knowledge derivation scope; invalid for other objects
 	View         string `json:"view,omitempty"`
 	Around       int    `json:"around"`
 	MaxBytes     int    `json:"max_bytes,omitempty"`

@@ -563,7 +563,7 @@ func (s *Service) GetRelations(ctx context.Context, p snapshot.TrajectoryGetPara
 	}
 	defer s.opMu.Unlock()
 	out := snapshot.TrajectoryRelationQueryResult{Nodes: []snapshot.TrajectoryRelationNode{}, Relations: []snapshot.TrajectoryRelation{}, FocusID: p.ID, ByteLimit: MaxSliceBytes}
-	if p.MemberOffset != 0 || p.RawOffset != 0 || p.Around < 0 || p.Around > 5 || p.MaxBytes < 0 || p.MaxBytes > MaxSliceBytes || p.Raw || (p.View != "" && p.View != "relations") {
+	if p.SessionID != "" || p.MemberOffset != 0 || p.RawOffset != 0 || p.Around < 0 || p.Around > 5 || p.MaxBytes < 0 || p.MaxBytes > MaxSliceBytes || p.Raw || (p.View != "" && p.View != "relations") {
 		return out, ErrInvalid
 	}
 	if p.MaxBytes > 0 {

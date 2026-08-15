@@ -624,6 +624,9 @@ func matchPreview(e snapshot.TrajectoryEvent, q snapshot.TrajectorySelector) str
 }
 
 func (s *Service) Get(ctx context.Context, p snapshot.TrajectoryGetParams) (snapshot.TrajectoryGetResult, error) {
+	if p.SessionID != "" && !strings.HasPrefix(p.ID, "k.") {
+		return snapshot.TrajectoryGetResult{}, ErrInvalid
+	}
 	if strings.HasPrefix(p.ID, "ent.") {
 		return s.GetEntity(ctx, p)
 	}

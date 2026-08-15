@@ -55,7 +55,7 @@ func TestTrajectoryKnowledgeCLIAndRPC(t *testing.T) {
 	if created.Record == nil || created.Record.Sources[0].EventID != eventID || created.Record.Applicability != nil {
 		t.Fatalf("CLI altered source binding: %+v", created)
 	}
-	verification := knowledgeCLIAnnotation(t, instancePath, snapshot.TrajectoryAnnotationParams{Operation: "create", Kind: "verification", SourceIDs: []string{eventID}, TargetID: created.Record.ID, Text: "Reported scoped observation", Applicability: &snapshot.TrajectoryKnowledgeApplicability{Version: "fixture-v1"}})
+	verification := knowledgeCLIAnnotation(t, instancePath, snapshot.TrajectoryAnnotationParams{Operation: "create", Kind: "verification", SourceIDs: []string{eventID}, TargetID: created.Record.ID, TargetSessionID: events.Events[0].SessionID, Text: "Reported scoped observation", Applicability: &snapshot.TrajectoryKnowledgeApplicability{Version: "fixture-v1"}})
 	if verification.Record.Links[0].Kind != "verification_of" || verification.Record.ScopeStatus != "partial" {
 		t.Fatal(verification)
 	}
@@ -75,6 +75,17 @@ func TestTrajectoryKnowledgeCLIAndRPC(t *testing.T) {
 	var q snapshot.TrajectoryQueryResult
 	if err := json.Unmarshal(knowledgeCLI(t, instancePath, "query", "knowledge", "--kind", "candidate", "--state", "active", "--tool", "exec_command"), &q); err != nil || len(q.Knowledge) != 1 || q.Knowledge[0].ID != created.Record.ID {
 		t.Fatalf("CLI knowledge query: %+v %v", q, err)
+	}
+	var scopedQuery snapshot.TrajectoryQueryResult
+	if err := json.Unmarshal(knowledgeCLI(t, instancePath, "query", "knowledge", "--kind", "candidate", "--session", events.Events[0].SessionID, "--text", "curl", "--tool", "exec_command"), &scopedQuery); err != nil || len(scopedQuery.Knowledge) != 1 || scopedQuery.Knowledge[0].ID != created.Record.ID {
+		t.Fatalf("CLI missed the note's original action: %+v %v", scopedQuery, err)
+	}
+	var scopedGet snapshot.TrajectoryGetResult
+	if err := json.Unmarshal(knowledgeCLI(t, instancePath, "get", created.Record.ID, "--session", events.Events[0].SessionID), &scopedGet); err != nil || scopedGet.Knowledge == nil || scopedGet.Knowledge.ID != created.Record.ID {
+		t.Fatalf("CLI scoped knowledge read: %+v %v", scopedGet, err)
+	}
+	if _, err := trajectoryRPC(context.Background(), instance, "traj.get", snapshot.TrajectoryGetParams{ID: eventID, SessionID: events.Events[0].SessionID}); err == nil {
+		t.Fatal("knowledge scope accepted for an event")
 	}
 	withdraw := knowledgeCLIAnnotation(t, instancePath, snapshot.TrajectoryAnnotationParams{Operation: "withdraw", ID: created.Record.ID})
 	if withdraw.Record.State != "withdrawn" {

@@ -208,6 +208,7 @@ func runTrajectoryCLIContext(parent context.Context, args []string, out, errOut 
 		fs.IntVar(timeoutMS, "timeout-ms", 5000, "watch wait (0..5000 ms)")
 	}
 	if command == "get" {
+		fs.StringVar(&p.SessionID, "session", "", "knowledge candidate source session")
 		fs.IntVar(&p.Around, "around", 3, "steps on each side (0..5)")
 		fs.StringVar(&p.View, "view", "slice", "object view")
 		fs.IntVar(&p.MaxBytes, "max-bytes", 5120, "slice byte budget")

@@ -69,9 +69,11 @@ type TrajectoryKnowledgeSource struct {
 }
 
 type TrajectoryKnowledgeLink struct {
-	Kind     string `json:"kind"` // verification_of or counterexample_to
-	TargetID string `json:"target_id"`
-	Status   string `json:"status"` // active, withdrawn, missing
+	Kind            string `json:"kind"` // verification_of or counterexample_to
+	TargetID        string `json:"target_id"`
+	TargetOrigin    string `json:"target_origin,omitempty"` // recorded at creation, never inferred for old links
+	TargetSessionID string `json:"target_session_id,omitempty"`
+	Status          string `json:"status"` // active, withdrawn, missing, unavailable
 }
 
 // These values are supplied explicitly. Missing values remain missing. A
@@ -85,13 +87,14 @@ type TrajectoryKnowledgeApplicability struct {
 }
 
 type TrajectoryAnnotationParams struct {
-	Operation     string                            `json:"operation"`
-	ID            string                            `json:"id,omitempty"`
-	Kind          string                            `json:"kind,omitempty"`
-	SourceIDs     []string                          `json:"source_ids,omitempty"`
-	Text          string                            `json:"text,omitempty"`
-	TargetID      string                            `json:"target_id,omitempty"`
-	Applicability *TrajectoryKnowledgeApplicability `json:"applicability,omitempty"`
+	Operation       string                            `json:"operation"`
+	ID              string                            `json:"id,omitempty"`
+	Kind            string                            `json:"kind,omitempty"`
+	SourceIDs       []string                          `json:"source_ids,omitempty"`
+	Text            string                            `json:"text,omitempty"`
+	TargetID        string                            `json:"target_id,omitempty"`
+	TargetSessionID string                            `json:"target_session_id,omitempty"`
+	Applicability   *TrajectoryKnowledgeApplicability `json:"applicability,omitempty"`
 }
 
 type TrajectoryAnnotationResult struct {
