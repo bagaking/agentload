@@ -46,6 +46,34 @@ func exactMatchCount(count *int) int {
 	return *count
 }
 
+func TestTrajectorySourceQueryCountOnlyReadsWitnessesOutsidePage(t *testing.T) {
+	f := newSourceStoreFixture(t)
+	var states []*sourceState
+	decoders := map[string]*countingDecoder{}
+	for i := 0; i < 3; i++ {
+		d := &countingDecoder{}
+		s, st := replayFixture(t, "codex", d, strings.Repeat(request("research recorded evidence"), 1000))
+		importFixtureFacts(t, f, st, canonicalFixtureFacts(t, s, st))
+		states = append(states, st)
+		decoders[sessionID(st)] = d
+	}
+	for _, d := range decoders {
+		d.calls.Store(0)
+	}
+	page, err := f.query(context.Background(), snapshot.TrajectorySelector{
+		Collection: "sessions", Text: "research", Limit: 1, Count: true,
+	}, states, coverage("test"))
+	if err != nil || page.MatchedTotal == nil || *page.MatchedTotal != 3 || len(page.Sessions) != 1 ||
+		exactMatchCount(page.Sessions[0].MatchedCount) != 1000 || len(page.Sessions[0].MatchedIDs) != 50 || page.Next == "" {
+		t.Fatal("exact session membership or page event counts changed", page, err)
+	}
+	for id, d := range decoders {
+		if id != page.Sessions[0].ID && d.calls.Load() != 1 {
+			t.Fatal("session-total counting shaped records beyond an unreturned session's verified witness", d.calls.Load())
+		}
+	}
+}
+
 type witnessDecoder struct {
 	calls   atomic.Int64
 	active  *atomic.Int64
@@ -182,8 +210,8 @@ type pageCountDecoder struct {
 }
 
 func (d *pageCountDecoder) Decode(raw []byte, ctx DecodeContext) ([]snapshot.TrajectoryEvent, error) {
-	if d.calls.Add(1) == 3 && d.entered != nil {
-		// Both physical records were decoded for the discovery witness. Hold
+	if d.calls.Add(1) == 2 && d.entered != nil {
+		// One physical record was decoded for the discovery witness. Hold
 		// the first record of the subsequent exact count until readers join.
 		d.entered <- struct{}{}
 		<-d.release

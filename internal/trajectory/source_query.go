@@ -360,7 +360,9 @@ func (f *sourceStore) visitSessionWitnesses(ctx context.Context, q snapshot.Traj
 					st, p := eligible[i], readiness[eligible[i].ID]
 					result := witness{summary: cachedSession(st)}
 					if st.Generation != "" && p.generation == st.Generation && p.complete && p.count != 0 {
-						result.err = f.walkSourceCandidateRanges(readCtx, st, func(filter *sourceFilter) bool { return filter.maybe(q) }, &p, !q.Count, &q, func(fact sourceFact) error {
+						// Both modes count session membership from one exact witness.
+						// Only completeSessionPage needs every matching event.
+						result.err = f.walkSourceCandidateRanges(readCtx, st, func(filter *sourceFilter) bool { return filter.maybe(q) }, &p, true, &q, func(fact sourceFact) error {
 							if !matches(fact.event, q) {
 								return nil
 							}
