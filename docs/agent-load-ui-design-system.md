@@ -98,6 +98,19 @@ semantic layer before visual polish is accepted.
   share one row, and the context-reading action sits beside the result title.
   Result metadata takes a separate row only when it contains recorded facts.
   Reduce chrome and spacing while preserving readable two-line source excerpts.
+- Knowledge typography uses a compact hierarchy: 11px source excerpts, 11.5px
+  session titles and 9.5–10px supporting labels. Excerpts carry the strongest
+  reading contrast; Agent identity and navigation are secondary context.
+- Long execution text starts with six visible lines and an explicit in-place
+  expand/collapse control. Non-hit unknown/usage records with no text or tool
+  arguments may fold in contiguous groups; show their count, preserve source
+  order and keep each raw-record action reachable. Matched records stay visible.
+  Presentation folding never changes source facts or reading coverage.
+- Result rows support Up/Down navigation and Enter to read context. Unknown
+  totals stay unknown, and a denser page does not increase query work implicitly.
+- Detail summaries disclose long record text on demand. Failed page requests
+  clear the result surface and offer an explicit retry; expired source references
+  must not remain styled as current actionable results.
 - Episode details have one navigation group: details, execution and relations.
   Source lines and event IDs are disclosed in execution. Keep evidence coverage
   and validation limits readable in details.

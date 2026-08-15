@@ -1,8 +1,9 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
-import { ArrowLeft, Search, X, ChevronRight, LoaderCircle, SlidersHorizontal, LockKeyhole } from "lucide-react";
+import { ArrowLeft, Search, X, ChevronDown, ChevronRight, LoaderCircle, SlidersHorizontal, LockKeyhole } from "lucide-react";
 import { accessPreference, querySelector, trajectoryRPC, TrajectoryError, type Access, type AttentionResult, type ContextManifest, type Coverage, type Entity, type Knowledge, type QueryResult, type RelationResult, type Selector, type Slice, type TrajectoryContext, type TrajectorySession } from "./trajectoryApi";
 import { AttentionDetails, ContextDetails, CoverageNotice, EntityDetails, KnowledgeDetails, SourceButton } from "./EvidenceViews";
 import { evidenceLabel } from "./knowledgeLabels";
+import { EvidenceTimeline, HighlightedText } from "./EvidenceStep";
 import { formatCopy } from "../lib/format";
 import "./knowledge.css";
 
@@ -37,10 +38,21 @@ function plainQueryWords(query: string): string[] {
   try { return [...new Set((querySelector(query).text ?? "").split(/\s+/).filter(Boolean))]; } catch { return []; }
 }
 
-function HighlightedText({ text, words }: { text: string; words: string[] }) {
-  if (!words.length) return text;
-  const escaped = [...words].sort((a, b) => b.length - a.length).map(word => word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
-  return text.split(new RegExp(`(${escaped.join("|")})`, "giu")).map((part, index) => index % 2 ? <mark key={index}>{part}</mark> : part);
+function EpisodeResult({ episode, words, onOpen, hasQuery, t }: { episode: Episode; words: string[]; onOpen: () => void; hasQuery: boolean; t: (key: string) => string }) {
+  const record = episode.knowledge[0];
+  const count = episode.session?.matched_count;
+  const metadata = record ? `${evidenceLabel(record.kind, t)} · ${evidenceLabel(record.state, t)}` : count != null ? formatCopy(t("knowledgeMatchingCount"), { count }) : null;
+  return <li>
+    <button type="button" className="knowledge-experience" data-session-id={episode.id} data-match-event-id={episode.eventIDs[0]} onClick={onOpen}>
+      <span className="knowledge-result-heading">
+        <strong className="knowledge-result-title" title={episode.title}>{episode.title === episode.id ? t("knowledgeKindSession") : episode.title}</strong>
+        <span className="knowledge-agent">{episode.agent || t("knowledgeKindSession")}</span>
+        <span className="knowledge-open-context">{t(hasQuery ? "knowledgeReadContext" : "knowledgeOpenSession")}<ChevronRight size={11} /></span>
+      </span>
+      {episode.preview ? <span className="knowledge-match-preview" data-matched-preview><HighlightedText text={episode.preview} words={words} /></span> : null}
+      {metadata ? <span className="knowledge-experience-meta">{metadata}</span> : null}
+    </button>
+  </li>;
 }
 
 function mergePage(previous: QueryResult, next: QueryResult): QueryResult {
@@ -83,6 +95,7 @@ export function KnowledgeView({ t, surfaceVisible }: { t: (key: string) => strin
   const [revision, setRevision] = useState(0);
   const [queryRefresh, setQueryRefresh] = useState(0);
   const search = useRef<HTMLInputElement>(null);
+  const resultList = useRef<HTMLOListElement>(null);
   const requests = useRef(new Map<string, AbortController>());
   const generation = useRef(0);
   const baseFocus = useRef("");
@@ -264,7 +277,7 @@ export function KnowledgeView({ t, surfaceVisible }: { t: (key: string) => strin
     const previous = result, current = generation.current;
     const controller = start("query");
     try { const next = await trajectoryRPC<QueryResult>("traj.query", { ...querySelector(query), cursor: previous.next }, controller.signal); const value = mergePage(previous, next); const groups = await hydrate(value, controller.signal); if (!controller.signal.aborted && current === generation.current) { setResult(value); setEpisodes(groups); } }
-    catch (err) { if (!controller.signal.aborted && current === generation.current) failed(err); }
+    catch (err) { if (!controller.signal.aborted && current === generation.current) { failed(err); setResult(null); setEpisodes([]); } }
     finally { if (!controller.signal.aborted && current === generation.current) setPending("query", false); }
   };
   const selectedEvent = slice?.events.find(event => event.id === selectedID) ?? slice?.events.find(event => event.id === slice.focus_id);
@@ -273,17 +286,18 @@ export function KnowledgeView({ t, surfaceVisible }: { t: (key: string) => strin
   const badge = <span className="knowledge-sample"><LockKeyhole size={11} />{t("knowledgeLocal")}</span>;
   const ready = (access !== null || Boolean(error)) && !pending && (!episode || view !== "relations" || graphMounted || Boolean(error));
   const errorKeys: Record<string, string> = { invalid_query: "knowledgeInvalidQuery", source_stale: "knowledgeSourceStale", access_denied: "knowledgeAccessDenied", storage_low: "knowledgeStorageLow", query_timeout: "knowledgeSearchTimeout", query_cancelled: "knowledgeSearchCancelled" };
-  const inspector = record ? <KnowledgeDetails record={record} onRead={readSource} onPick={id => void pick(id)} t={t} /> : entity ? <EntityDetails entity={entity} onRead={readSource} t={t} /> : <div className="knowledge-inspector recorded"><div className="knowledge-section-heading"><span>{t("knowledgeRecorded")}</span><span>{episode?.agent}</span></div><h3>{selectedEvent?.tool?.name || episode?.session?.last_action || t("knowledgeNoAction")}</h3>{selectedEvent?.text ? <p>{selectedEvent.text}</p> : null}<dl><div><dt>{t("knowledgeScope")}</dt><dd>{episode?.session?.native_id || episode?.id}</dd></div><div><dt>{t("knowledgeLimit")}</dt><dd>{t("knowledgeActualInputUnknown")}</dd></div></dl><button className="knowledge-read-process" type="button" onClick={() => setView("evidence")}>{t("knowledgeReadProcess")}<ChevronRight size={13} /></button></div>;
+  const inspector = record ? <KnowledgeDetails record={record} onRead={readSource} onPick={id => void pick(id)} t={t} /> : entity ? <EntityDetails entity={entity} onRead={readSource} t={t} /> : <div className="knowledge-inspector recorded"><div className="knowledge-section-heading"><span>{t("knowledgeRecorded")}</span><span>{episode?.agent}</span></div><h3>{selectedEvent?.tool?.name || episode?.session?.last_action || t("knowledgeNoAction")}</h3>{selectedEvent?.text ? <details className="knowledge-recorded-excerpt"><summary>{t("knowledgeRecordText")}</summary><p>{selectedEvent.text}</p></details> : null}<dl><div><dt>{t("knowledgeKindSession")}</dt><dd><code>{episode?.session?.native_id || episode?.id}</code></dd></div><div><dt>{t("knowledgeLimit")}</dt><dd>{t("knowledgeActualInputUnknown")}</dd></div></dl><button className="knowledge-read-process" type="button" onClick={() => setView("evidence")}>{t("knowledgeReadProcess")}<ChevronRight size={13} /></button></div>;
 
   return <div className={`knowledge-prototype ${episode ? "reading" : "browsing"}`} data-knowledge-ready={ready ? "true" : "false"}>
     {episode ? <>
       <header className="knowledge-heading"><button className="knowledge-back" type="button" onClick={back}><ArrowLeft size={14} />{t(query ? "knowledgeBackQuery" : "knowledgeAllExperiences")}</button>{badge}</header>
-      <div className="knowledge-story"><span>{episode.agent}</span><h2>{episode.title}</h2></div>
+      <div className="knowledge-story"><span>{episode.agent}</span><h2 title={episode.title}>{episode.title}</h2></div>
       <div className="knowledge-detail-tabs" role="tablist" aria-label={t("knowledgeDetailViews")} onKeyDown={event => { const index = views.indexOf(view); const next = event.key === "Home" ? views[0] : event.key === "End" ? views[2] : event.key === "ArrowRight" ? views[(index + 1) % views.length] : event.key === "ArrowLeft" ? views[(index + views.length - 1) % views.length] : null; if (!next) return; event.preventDefault(); setView(next); document.getElementById(`knowledge-tab-${next}`)?.focus(); }}>
         {views.map(item => <button id={`knowledge-tab-${item}`} type="button" key={item} role="tab" aria-selected={view === item} aria-controls="knowledge-detail-panel" tabIndex={view === item ? 0 : -1} onClick={() => setView(item)}>{t(viewKeys[item])}</button>)}
       </div>
       <section id="knowledge-detail-panel" role="tabpanel" aria-labelledby={`knowledge-tab-${view}`}>
-        {view === "evidence" ? <div className="knowledge-evidence"><div className="knowledge-section-heading"><span>{t("knowledgeRealSource")}</span><button className="knowledge-text-button" type="button" aria-expanded={refs} onClick={() => setRefs(!refs)}>{t(refs ? "knowledgeHideRefs" : "knowledgeShowRefs")}</button></div><ol>{slice?.events.map(event => <li key={event.id} className="recorded" data-event-id={event.id}><div className="knowledge-step-heading"><strong>{event.tool?.name || evidenceLabel(event.kind, t)}</strong>{event.id === slice.focus_id ? <span className="knowledge-step-match">{t("knowledgeMatchedStep")}</span> : null}</div><pre><HighlightedText text={event.id === slice.focus_id && event.id === episode.session?.matched_ids[0] && event.omissions?.includes("arguments_omitted") && episode.session?.matched_preview ? episode.session.matched_preview : event.text} words={queryWords} />{event.tool?.arguments ? <HighlightedText text={`${event.text ? "\n" : ""}${typeof event.tool.arguments === "string" ? event.tool.arguments : JSON.stringify(event.tool.arguments, null, 2)}`} words={queryWords} /> : null}</pre>{refs ? <small>{evidenceLabel(event.protocol_role || event.role, t)} · {event.actor.kind === "unknown" ? t("knowledgeActorUnknown") : evidenceLabel(event.actor.kind, t)}{"\n"}{event.source.id} · L{event.source.line} · {event.source.offset} · {event.id}{event.pair_id ? `\n${t("knowledgePair")}: ${event.pair_id}` : ""}</small> : null}{event.omissions?.length ? <small className="knowledge-gap">{event.omissions.join(" · ")}</small> : null}<button type="button" className="knowledge-text-button knowledge-raw-button" disabled={busy.raw} onClick={() => void readRaw(event.id)}>{t("knowledgeRaw")}</button></li>)}</ol><div className="knowledge-slice-actions"><button className="knowledge-text-button" type="button" disabled={!slice?.before || busy.read} onClick={() => slice?.before && void readEvidence(slice.before)}>{t("knowledgeEarlier")}</button><button className="knowledge-text-button" type="button" disabled={!slice?.after || busy.read} onClick={() => slice?.after && void readEvidence(slice.after)}>{t("knowledgeLater")}</button></div>{slice?.truncated ? <p className="knowledge-gap">{t("knowledgeTruncated")}</p> : null}<CoverageNotice coverage={slice?.coverage} t={t} />
+        {view === "evidence" ? <div className="knowledge-evidence"><div className="knowledge-section-heading"><span>{t("knowledgeRealSource")}</span><button className="knowledge-text-button" type="button" aria-expanded={refs} onClick={() => setRefs(!refs)}>{t(refs ? "knowledgeHideRefs" : "knowledgeShowRefs")}</button></div>{slice?.focus_id === episode.eventIDs[0] && episode.preview && queryWords.length ? <div className="knowledge-focus-excerpt"><span>{t("knowledgeMatchedStep")}</span><p><HighlightedText text={episode.preview} words={queryWords} /></p></div> : null}
+          <EvidenceTimeline events={slice?.events ?? []} focusID={slice?.focus_id ?? ""} previewID={episode.session?.matched_ids[0]} preview={episode.session?.matched_preview} words={queryWords} showRefs={refs} rawPending={Boolean(busy.raw)} onReadRaw={id => void readRaw(id)} t={t} /><div className="knowledge-slice-actions"><button className="knowledge-text-button" type="button" disabled={!slice?.before || busy.read} onClick={() => slice?.before && void readEvidence(slice.before)}>{t("knowledgeEarlier")}</button><button className="knowledge-text-button" type="button" disabled={!slice?.after || busy.read} onClick={() => slice?.after && void readEvidence(slice.after)}>{t("knowledgeLater")}</button></div>{slice?.truncated ? <p className="knowledge-gap">{t("knowledgeTruncated")}</p> : null}<CoverageNotice coverage={slice?.coverage} t={t} />
           {raw?.slice.raw_chunk ? <div className="knowledge-raw-window" data-raw-event-id={raw.slice.focus_id}><div className="knowledge-section-heading"><span>{t("knowledgeRaw")}</span><span>{raw.slice.raw_chunk.offset} / {raw.slice.raw_chunk.total_bytes} {t("knowledgeBytes")}</span></div><pre className="knowledge-raw">{raw.text}</pre>{raw.clipped ? <p className="knowledge-gap">{t("knowledgeRawWindow")}</p> : null}{raw.slice.raw_chunk.next_offset !== undefined ? <button type="button" className="knowledge-text-button" disabled={busy.raw} onClick={() => void readRaw(raw.slice.focus_id, raw.slice.raw_chunk!.next_offset!)}>{t("knowledgeNextBytes")} · {raw.slice.raw_chunk.next_offset}</button> : null}<CoverageNotice coverage={raw.slice.coverage} t={t} /></div> : null}
         </div> : <>
           {view === "relations" ? graph ? <Suspense fallback={<div className="knowledge-graph-loading" role="status">{t("knowledgeGraphLoading")}</div>}><KnowledgeGraph graph={graph} knowledge={notes} selectedId={selectedID} onPick={id => void pick(id)} onRead={readSource} onReady={setGraphMounted} t={t} /></Suspense> : error ? null : <p className="knowledge-gap" role="status">{t("knowledgeGraphLoading")}</p> : null}
@@ -302,15 +316,21 @@ export function KnowledgeView({ t, surfaceVisible }: { t: (key: string) => strin
         <p>{t(access.authorized ? "knowledgeEnableDetail" : "knowledgeOpenFromApp")}</p>
         {access.authorized ? <button className="knowledge-read-process" type="button" disabled={pending} onClick={() => void setEnabled(true)}>{t("knowledgeEnable")}</button> : null}
       </div> : <>
-        <form className="knowledge-search" role="search" onSubmit={event => { event.preventDefault(); submitSearch(); }}><Search size={18} /><input ref={search} type="search" value={draft} aria-label={t("knowledgeSimpleSearch")} placeholder={t("knowledgeSimpleSearch")} onChange={event => setDraft(event.target.value)} onKeyDown={event => { if (event.key === "Escape") { event.preventDefault(); if (busy.query) cancelSearch(); else clearSearch(); } }} />{draft ? <button className="knowledge-clear" type="button" aria-label={t("knowledgeClear")} onClick={clearSearch}><X size={15} /></button> : null}<button className="knowledge-submit" type="submit" disabled={busy.access}>{t("knowledgeSearchSubmit")}<kbd>↵</kbd></button></form>
-        <details className="knowledge-advanced-search"><summary><span className="knowledge-filter-label"><SlidersHorizontal size={12} />{t("knowledgeQueryHelp")}</span><span className="knowledge-search-tip">{t("knowledgePlainSearchHelp")}</span></summary><div className="knowledge-query-help"><p>{t("knowledgeLiveQuerySyntax")}</p><div>{["role:user", "tool:exec_command", "skill:proxy-debugger predicate:mention", "in:knowledge kind:candidate", "in:contexts context-scope:actual_input"].map(value => <button type="button" key={value} onClick={() => submitSearch(value === "role:user" ? `${draft.replace(/(?:^|\s)role:\S+/g, "").trim()} role:user` : value)}><code>{value}</code></button>)}</div></div></details>
+        <form className="knowledge-search" role="search" onSubmit={event => { event.preventDefault(); submitSearch(); }}><Search size={15} /><input ref={search} type="search" value={draft} aria-label={t("knowledgeSimpleSearch")} placeholder={t("knowledgeSimpleSearch")} onChange={event => setDraft(event.target.value)} onKeyDown={event => { if (event.key === "Escape") { event.preventDefault(); if (busy.query) cancelSearch(); else clearSearch(); } else if (event.key === "ArrowDown" && episodes.length) { event.preventDefault(); resultList.current?.querySelector<HTMLButtonElement>("[data-session-id]")?.focus(); } }} />{draft ? <button className="knowledge-clear" type="button" aria-label={t("knowledgeClear")} onClick={clearSearch}><X size={15} /></button> : null}<button className="knowledge-submit" type="submit" disabled={busy.access}>{t("knowledgeSearchSubmit")}<kbd>↵</kbd></button></form>
+        <details className="knowledge-advanced-search"><summary><span className="knowledge-search-tip">{t("knowledgePlainSearchHelp")}</span><span className="knowledge-filter-label"><SlidersHorizontal size={11} />{t("knowledgeQueryHelp")}<ChevronDown size={10} /></span></summary><div className="knowledge-query-help"><p>{t("knowledgeLiveQuerySyntax")}</p><p>{t("knowledgeNavigateHint")}</p><div>{["role:user", "tool:exec_command", "skill:proxy-debugger predicate:mention", "in:knowledge kind:candidate", "in:contexts context-scope:actual_input"].map(value => <button type="button" key={value} onClick={() => submitSearch(value === "role:user" ? `${draft.replace(/(?:^|\s)role:\S+/g, "").trim()} role:user` : value)}><code>{value}</code></button>)}</div></div></details>
         {searching ? <div className="knowledge-search-status" role="status"><LoaderCircle size={15} className="knowledge-spinner" /><span>{t("knowledgeSearching")}<time>{elapsed.toFixed(1)}s</time></span><button type="button" className="knowledge-text-button" onClick={cancelSearch}>{t("knowledgeSearchCancel")}</button></div> : null}
         {episodes.length ? <div className="knowledge-section-heading knowledge-list-heading"><span>{query ? formatCopy(t("knowledgeQueryResults"), { query }) : t("knowledgeBrowseExperiences")}</span><span role="status">{formatCopy(t("knowledgeDisplayedCount"), { count: episodes.length })}{elapsed > 0 ? ` · ${elapsed.toFixed(1)}s` : ""}</span></div> : null}
-        <div className="knowledge-experiences" aria-busy={searching}>{episodes.map(item => <button type="button" className="knowledge-experience" key={item.id} data-session-id={item.id} data-match-event-id={item.eventIDs[0]} onClick={() => open(item)}>
-          <span className="knowledge-result-heading"><span className="knowledge-agent">{item.agent || t("knowledgeKindSession")}</span><strong className="knowledge-result-title">{item.title === item.id ? t("knowledgeKindSession") : item.title}</strong><span className="knowledge-open-context">{t(query ? "knowledgeReadContext" : "knowledgeOpenSession")}<ChevronRight size={13} /></span></span>
-          {item.preview ? <span className="knowledge-match-preview" data-matched-preview><HighlightedText text={item.preview} words={queryWords} /></span> : null}
-          {item.knowledge[0] || item.session?.matched_count != null ? <span className="knowledge-experience-meta">{item.knowledge[0] ? `${evidenceLabel(item.knowledge[0].kind, t)} · ${evidenceLabel(item.knowledge[0].state, t)}` : formatCopy(t("knowledgeMatchingCount"), { count: item.session!.matched_count! })}</span> : null}
-        </button>)}</div>
+        <ol ref={resultList} className="knowledge-experiences" aria-busy={searching} onKeyDown={event => {
+          const keys = ["ArrowDown", "ArrowUp", "Home", "End"];
+          if (!keys.includes(event.key)) return;
+          const rows = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>("[data-session-id]"));
+          const index = rows.indexOf(document.activeElement as HTMLButtonElement);
+          if (index < 0) return;
+          event.preventDefault();
+          if (event.key === "ArrowUp" && index === 0) { search.current?.focus(); return; }
+          const next = event.key === "Home" ? 0 : event.key === "End" ? rows.length - 1 : Math.min(rows.length - 1, index + (event.key === "ArrowDown" ? 1 : -1));
+          rows[next]?.focus();
+        }}>{episodes.map(item => <EpisodeResult key={item.id} episode={item} words={queryWords} onOpen={() => open(item)} hasQuery={Boolean(query)} t={t} />)}</ol>
         {result && !episodes.length && !busy.query && !indexPending ? <div className="knowledge-empty"><strong>{t("knowledgeNoMatches")}</strong><p>{t("knowledgeEmptyLive")}</p></div> : null}
         {result?.next ? <button className="knowledge-more-results" type="button" disabled={busy.query} onClick={() => void nextPage()}>{t("knowledgeMoreResults")}<ChevronRight size={14} /></button> : null}
         {indexPending ? <p className="knowledge-index-progress" role="status">{result?.coverage.gaps.includes("index_storage_pending") ? t("knowledgeStoragePending") : result?.coverage.index ? formatCopy(t(searchIndexPending ? "knowledgeIndexProgress" : "knowledgeDecodeProgress"), { ready: searchIndexPending ? result.coverage.index.searchable_sources : result.coverage.index.decoded_sources, known: result.coverage.index.known_sources }) : t("knowledgeIndexPending")}</p> : null}
@@ -318,7 +338,9 @@ export function KnowledgeView({ t, surfaceVisible }: { t: (key: string) => strin
     </>}
     {pending && (episode || Boolean(access?.enabled && access.authorized && !searching)) ? <p className="knowledge-gap" role="status">{t("knowledgeLoading")}</p> : null}
     {error ? <div className="knowledge-search-error" role="alert"><strong>{t(errorKeys[error] ?? "knowledgeReadError")}</strong>{error === "query_timeout" ? <p>{t("knowledgeSearchTimeoutHelp")}</p> : null}<button type="button" className="knowledge-retry" onClick={() => { if (episode) { back(); setRevision(value => value + 1); } else submitSearch(query); }}>{t("knowledgeRetry")}</button></div> : null}
-    <CoverageNotice coverage={episode?.session?.coverage || result?.coverage} t={t} />
-    {access?.enabled && access.authorized && !episode ? <details className="knowledge-settings"><summary>{t("knowledgeSearchSettings")}</summary><button type="button" className="knowledge-text-button" onClick={() => void setEnabled(false)} disabled={pending}>{t("knowledgeDisable")}</button></details> : null}
+    {episode ? <CoverageNotice coverage={episode.session?.coverage || result?.coverage} t={t} /> : <div className="knowledge-audit-band">
+      <CoverageNotice coverage={result?.coverage} t={t} />
+      {access?.enabled && access.authorized ? <details className="knowledge-settings"><summary>{t("knowledgeSearchSettings")}</summary><button type="button" className="knowledge-text-button" onClick={() => void setEnabled(false)} disabled={pending}>{t("knowledgeDisable")}</button></details> : null}
+    </div>}
   </div>;
 }
