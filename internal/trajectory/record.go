@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"unicode/utf8"
+
+	fastjson "github.com/goccy/go-json"
 )
 
 // shapeRecord is shared by online indexing and source replay. cwd is the
@@ -76,7 +78,7 @@ func shapeRecordSelected(st *sourceState, line int, offset int64, body []byte, c
 		}
 	}
 	var record map[string]json.RawMessage
-	recordErr := json.Unmarshal(body, &record)
+	recordErr := fastjson.Unmarshal(body, &record)
 	payload := object(record["payload"])
 	hash, typ := digest(body), nativeType(record, payload)
 	for block := range decoded {

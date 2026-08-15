@@ -6,6 +6,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	fastjson "github.com/goccy/go-json"
 )
 
 // ClaudeDecoder reads Claude Code's project transcript records. Protocol roles
@@ -14,7 +16,7 @@ type ClaudeDecoder struct{}
 
 func (ClaudeDecoder) Decode(raw []byte, ctx DecodeContext) ([]snapshot.TrajectoryEvent, error) {
 	var record map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &record); err != nil {
+	if err := fastjson.Unmarshal(raw, &record); err != nil {
 		return nil, err
 	}
 	message := object(record["message"])
@@ -29,11 +31,11 @@ func (ClaudeDecoder) Decode(raw []byte, ctx DecodeContext) ([]snapshot.Trajector
 	}
 	var events []snapshot.TrajectoryEvent
 	var compactSummary bool
-	_ = json.Unmarshal(record["isCompactSummary"], &compactSummary)
+	_ = fastjson.Unmarshal(record["isCompactSummary"], &compactSummary)
 	switch typ {
 	case "user", "assistant":
 		var text string
-		if json.Unmarshal(message["content"], &text) == nil && string(message["content"]) != "null" {
+		if fastjson.Unmarshal(message["content"], &text) == nil && string(message["content"]) != "null" {
 			kind := "text"
 			if compactSummary {
 				kind = "summary"
@@ -41,7 +43,7 @@ func (ClaudeDecoder) Decode(raw []byte, ctx DecodeContext) ([]snapshot.Trajector
 			events = append(events, event(role, kind, text))
 		} else {
 			var blocks []json.RawMessage
-			if json.Unmarshal(message["content"], &blocks) != nil || len(blocks) == 0 {
+			if fastjson.Unmarshal(message["content"], &blocks) != nil || len(blocks) == 0 {
 				e := event(role, "message", "")
 				e.Omissions = []string{"no_visible_content"}
 				events = append(events, e)
@@ -77,7 +79,7 @@ func (ClaudeDecoder) Decode(raw []byte, ctx DecodeContext) ([]snapshot.Trajector
 						e.Omissions = append(e.Omissions, "tool_call_id_missing")
 					}
 					var isError bool
-					if json.Unmarshal(block["is_error"], &isError) == nil && string(block["is_error"]) != "null" {
+					if fastjson.Unmarshal(block["is_error"], &isError) == nil && string(block["is_error"]) != "null" {
 						e.Attention = &snapshot.TrajectoryAttentionEvidence{OutcomeField: "/message/content/" + strconv.Itoa(blockIndex) + "/is_error"}
 						e.Outcome = "not_error"
 						if isError {
@@ -151,11 +153,11 @@ func claudeResultText(raw json.RawMessage) (string, []string) {
 		return "", []string{"no_visible_tool_result_content"}
 	}
 	var text string
-	if json.Unmarshal(raw, &text) == nil && string(raw) != "null" {
+	if fastjson.Unmarshal(raw, &text) == nil && string(raw) != "null" {
 		return text, nil
 	}
 	var blocks []json.RawMessage
-	if json.Unmarshal(raw, &blocks) != nil {
+	if fastjson.Unmarshal(raw, &blocks) != nil {
 		return "", []string{"unsupported_claude_tool_result_content"}
 	}
 	var texts, omissions []string
@@ -175,7 +177,7 @@ func claudeResultText(raw json.RawMessage) (string, []string) {
 func claudeUsageCounters(usage map[string]json.RawMessage, prefix string, counters map[string]int64) {
 	for name, raw := range usage {
 		var n int64
-		if string(raw) != "null" && json.Unmarshal(raw, &n) == nil && n >= 0 {
+		if string(raw) != "null" && fastjson.Unmarshal(raw, &n) == nil && n >= 0 {
 			counters[prefix+name] = n
 		} else if nested := object(raw); len(nested) > 0 {
 			claudeUsageCounters(nested, prefix+name+".", counters)

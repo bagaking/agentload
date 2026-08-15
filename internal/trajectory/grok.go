@@ -6,6 +6,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	fastjson "github.com/goccy/go-json"
 )
 
 // GrokDecoder reads the ACP session updates selected by Grok's existing
@@ -15,7 +17,7 @@ type GrokDecoder struct{}
 
 func (GrokDecoder) Decode(raw []byte, ctx DecodeContext) ([]snapshot.TrajectoryEvent, error) {
 	var envelope map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &envelope); err != nil {
+	if err := fastjson.Unmarshal(raw, &envelope); err != nil {
 		return nil, err
 	}
 	params := object(envelope["params"])
@@ -108,7 +110,7 @@ func (GrokDecoder) Decode(raw []byte, ctx DecodeContext) ([]snapshot.TrajectoryE
 	}
 	var timestamp *time.Time
 	var epoch int64
-	if json.Unmarshal(envelope["timestamp"], &epoch) == nil && epoch > 0 && epoch <= 253402300799 {
+	if fastjson.Unmarshal(envelope["timestamp"], &epoch) == nil && epoch > 0 && epoch <= 253402300799 {
 		t := time.Unix(epoch, 0).UTC()
 		timestamp = &t
 	}
@@ -128,14 +130,14 @@ func (GrokDecoder) Decode(raw []byte, ctx DecodeContext) ([]snapshot.TrajectoryE
 
 func grokString(fields map[string]json.RawMessage, key string) string {
 	var value string
-	_ = json.Unmarshal(fields[key], &value)
+	_ = fastjson.Unmarshal(fields[key], &value)
 	return value
 }
 
 func grokToolContent(e *snapshot.TrajectoryEvent, update map[string]json.RawMessage) {
 	var blocks []map[string]json.RawMessage
 	if raw := update["content"]; len(raw) > 0 && string(raw) != "null" {
-		if json.Unmarshal(raw, &blocks) != nil {
+		if fastjson.Unmarshal(raw, &blocks) != nil {
 			grokOmission(e, "invalid_grok_tool_content")
 		}
 	}
@@ -175,7 +177,7 @@ func grokUsage(raw json.RawMessage, turnID string) (*snapshot.TrajectoryUsage, [
 		return nil, nil
 	}
 	var fields map[string]json.RawMessage
-	if json.Unmarshal(raw, &fields) != nil || fields == nil {
+	if fastjson.Unmarshal(raw, &fields) != nil || fields == nil {
 		return nil, []string{"invalid_grok_usage"}
 	}
 	e := snapshot.TrajectoryEvent{}
@@ -183,7 +185,7 @@ func grokUsage(raw json.RawMessage, turnID string) (*snapshot.TrajectoryUsage, [
 	models := map[string]map[string]int64{}
 	if rawModels := fields["modelUsage"]; len(rawModels) > 0 && string(rawModels) != "null" {
 		var nativeModels map[string]json.RawMessage
-		if json.Unmarshal(rawModels, &nativeModels) != nil {
+		if fastjson.Unmarshal(rawModels, &nativeModels) != nil {
 			grokOmission(&e, "invalid_grok_model_usage")
 		} else {
 			names := make([]string, 0, len(nativeModels))
@@ -201,7 +203,7 @@ func grokUsage(raw json.RawMessage, turnID string) (*snapshot.TrajectoryUsage, [
 					continue
 				}
 				var fields map[string]json.RawMessage
-				if json.Unmarshal(nativeModels[name], &fields) != nil || fields == nil {
+				if fastjson.Unmarshal(nativeModels[name], &fields) != nil || fields == nil {
 					grokOmission(&e, "invalid_grok_model_usage")
 					continue
 				}
@@ -236,7 +238,7 @@ func grokCounters(fields map[string]json.RawMessage, e *snapshot.TrajectoryEvent
 			continue
 		}
 		var count int64
-		if json.Unmarshal(raw, &count) != nil || count < 0 || string(raw) == "null" {
+		if fastjson.Unmarshal(raw, &count) != nil || count < 0 || string(raw) == "null" {
 			grokOmission(e, "invalid_grok_usage_counter:"+name)
 			continue
 		}

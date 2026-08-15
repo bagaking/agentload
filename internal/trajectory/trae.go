@@ -6,6 +6,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	fastjson "github.com/goccy/go-json"
 )
 
 // TraeDecoder reads the local rollout envelopes. An appended history item is
@@ -14,7 +16,7 @@ type TraeDecoder struct{}
 
 func (TraeDecoder) Decode(raw []byte, ctx DecodeContext) ([]snapshot.TrajectoryEvent, error) {
 	var m map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &m); err != nil {
+	if err := fastjson.Unmarshal(raw, &m); err != nil {
 		return nil, err
 	}
 	p := object(m["payload"])
@@ -40,13 +42,13 @@ func (TraeDecoder) Decode(raw []byte, ctx DecodeContext) ([]snapshot.TrajectoryE
 		// Replacement snapshots can repeat earlier items. They are not new
 		// actions, and reconstructing their context requires a separate contract.
 		var version int
-		if json.Unmarshal(p["version"], &version) != nil || version != 1 {
+		if fastjson.Unmarshal(p["version"], &version) != nil || version != 1 {
 			events = []snapshot.TrajectoryEvent{traeUnknown("unsupported_history_version:" + field(p, "version"))}
 		} else if field(p, "operation") != "append" {
 			events = []snapshot.TrajectoryEvent{traeUnknown("unsupported_history_operation:" + field(p, "operation"))}
 		} else {
 			var items []map[string]json.RawMessage
-			if json.Unmarshal(p["items"], &items) != nil || len(items) == 0 {
+			if fastjson.Unmarshal(p["items"], &items) != nil || len(items) == 0 {
 				events = []snapshot.TrajectoryEvent{traeUnknown("history_items_unavailable")}
 			}
 			for index, item := range items {
@@ -133,7 +135,7 @@ func traeItem(item map[string]json.RawMessage) []snapshot.TrajectoryEvent {
 			}
 		}
 		var blocks []map[string]json.RawMessage
-		if json.Unmarshal(content, &blocks) != nil || len(blocks) == 0 {
+		if fastjson.Unmarshal(content, &blocks) != nil || len(blocks) == 0 {
 			e := event(traeRole(role), kind, "")
 			e.Omissions = []string{"no_visible_content"}
 			events = append(events, e)
@@ -153,7 +155,7 @@ func traeItem(item map[string]json.RawMessage) []snapshot.TrajectoryEvent {
 		}
 		if typ == "function_call" {
 			var text string
-			if json.Unmarshal(args, &text) == nil && json.Valid([]byte(text)) {
+			if fastjson.Unmarshal(args, &text) == nil && json.Valid([]byte(text)) {
 				args = json.RawMessage(text)
 			}
 		}
@@ -204,11 +206,11 @@ func traeOutput(raw json.RawMessage) (string, []string) {
 		return "", []string{"tool_output_unavailable"}
 	}
 	var text string
-	if json.Unmarshal(raw, &text) == nil {
+	if fastjson.Unmarshal(raw, &text) == nil {
 		return text, nil
 	}
 	var blocks []map[string]json.RawMessage
-	if json.Unmarshal(raw, &blocks) != nil {
+	if fastjson.Unmarshal(raw, &blocks) != nil {
 		return "", []string{"unsupported_tool_output"}
 	}
 	var parts, omissions []string

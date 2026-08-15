@@ -4,6 +4,8 @@ import (
 	"agentload/internal/snapshot"
 	"encoding/json"
 	"strings"
+
+	fastjson "github.com/goccy/go-json"
 )
 
 func nativeIntervention(e *snapshot.TrajectoryEvent, payload map[string]json.RawMessage, prefix string) {
@@ -29,7 +31,7 @@ func nativeIntervention(e *snapshot.TrajectoryEvent, payload map[string]json.Raw
 
 func nativeString(raw json.RawMessage) string {
 	var value string
-	if json.Unmarshal(raw, &value) != nil {
+	if fastjson.Unmarshal(raw, &value) != nil {
 		return ""
 	}
 	return value

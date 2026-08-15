@@ -12,6 +12,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	fastjson "github.com/goccy/go-json"
 )
 
 const maxEntityOccurrences = 32
@@ -49,7 +51,7 @@ func ExtractEntities(e snapshot.TrajectoryEvent, raw []byte, ctx EntityContext) 
 	var record map[string]json.RawMessage
 	var err error
 	if len(raw) > 0 {
-		err = json.Unmarshal(raw, &record)
+		err = fastjson.Unmarshal(raw, &record)
 	}
 	return extractRecordEntities(e, record, object(record["payload"]), err, ctx)
 }
@@ -203,9 +205,9 @@ func (x *entityExtractor) pathOccurrence(literal, predicate, nativeField string)
 
 func (x *entityExtractor) arguments(raw json.RawMessage) {
 	var fields map[string]json.RawMessage
-	if json.Unmarshal(raw, &fields) != nil {
+	if fastjson.Unmarshal(raw, &fields) != nil {
 		var text string
-		if json.Unmarshal(raw, &text) == nil {
+		if fastjson.Unmarshal(raw, &text) == nil {
 			if json.Valid([]byte(text)) {
 				x.arguments(json.RawMessage(text))
 			} else {
@@ -228,7 +230,7 @@ func (x *entityExtractor) arguments(raw json.RawMessage) {
 	}
 	for _, key := range []string{"paths", "files"} {
 		var paths []string
-		if json.Unmarshal(fields[key], &paths) == nil {
+		if fastjson.Unmarshal(fields[key], &paths) == nil {
 			for i, path := range paths {
 				if i >= maxEntityOccurrences {
 					x.omission("entity_occurrence_limit")
@@ -369,7 +371,7 @@ func (x *entityExtractor) recorded(record, payload map[string]json.RawMessage) {
 
 func entityString(fields map[string]json.RawMessage, key string) string {
 	var value string
-	_ = json.Unmarshal(fields[key], &value)
+	_ = fastjson.Unmarshal(fields[key], &value)
 	return value
 }
 
@@ -396,7 +398,7 @@ func entityNativeText(record, payload map[string]json.RawMessage, e snapshot.Tra
 	}
 	if entityString(record, "type") == "history_mutation" {
 		var items []map[string]json.RawMessage
-		_ = json.Unmarshal(payload["items"], &items)
+		_ = fastjson.Unmarshal(payload["items"], &items)
 		block := e.Source.Block
 		for i, item := range items {
 			count := 1
@@ -406,7 +408,7 @@ func entityNativeText(record, payload map[string]json.RawMessage, e snapshot.Tra
 				if len(raw) == 0 || string(raw) == "null" {
 					raw = item["summary"]
 				}
-				if json.Unmarshal(raw, &content) == nil && len(content) > 0 {
+				if fastjson.Unmarshal(raw, &content) == nil && len(content) > 0 {
 					count = len(content)
 				}
 			}
@@ -449,11 +451,11 @@ func entityItemText(item map[string]json.RawMessage, block int, prefix string) (
 
 func entityContentText(raw json.RawMessage, block int, prefix string) (string, string) {
 	var text string
-	if json.Unmarshal(raw, &text) == nil && string(raw) != "null" {
+	if fastjson.Unmarshal(raw, &text) == nil && string(raw) != "null" {
 		return text, prefix
 	}
 	var blocks []map[string]json.RawMessage
-	if json.Unmarshal(raw, &blocks) != nil {
+	if fastjson.Unmarshal(raw, &blocks) != nil {
 		return "", ""
 	}
 	if block >= 0 {
