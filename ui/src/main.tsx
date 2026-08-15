@@ -103,14 +103,18 @@ function App() {
       host?.postMessage({action:"content_ready",ready});
       window.cancelAnimationFrame(first);window.cancelAnimationFrame(second);
       const generation=window.agentLoadPaintGeneration;
-      if(!ready || !generation)return;
-      first=window.requestAnimationFrame(()=>{second=window.requestAnimationFrame(()=>{if(document.documentElement.dataset.meaningfulReady==='true' && window.agentLoadPaintGeneration===generation)host?.postMessage({action:"popover_paint",generation})})});
+      if(!generation){host?.postMessage({action:"popover_surface_ready",generation:0,theme});return;}
+      first=window.requestAnimationFrame(()=>{second=window.requestAnimationFrame(()=>{
+        if(window.agentLoadPaintGeneration!==generation)return;
+        host?.postMessage({action:"popover_surface_ready",generation,theme});
+        if(document.documentElement.dataset.meaningfulReady==='true')host?.postMessage({action:"popover_paint",generation});
+      })});
     };
     const observer=new MutationObserver(notify);
     if(shellRef.current)observer.observe(shellRef.current,{subtree:true,attributes:true,childList:true,attributeFilter:['data-knowledge-ready']});
     notify();
     return ()=>{observer.disconnect();window.cancelAnimationFrame(first);window.cancelAnimationFrame(second)};
-  },[snapshot,snapshotPending,popoverView]);
+  },[snapshot,snapshotPending,popoverView,theme]);
 
   const t = useCallback((key: string) => copy[lang][key] || copy.en[key] || key, [lang]);
   useEffect(() => {

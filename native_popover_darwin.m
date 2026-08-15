@@ -49,6 +49,7 @@
 @interface AgentLoadMenubarPopover : NSObject <WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler>
 @property (nonatomic, strong) AgentLoadPopoverPanel *panel;
 @property (nonatomic, strong) WKWebView *webView;
+@property (nonatomic, strong) NSView *startupSurface;
 @property (nonatomic, copy)   NSString *cookieName;
 @property (nonatomic, copy)   NSString *cookieValue;
 @property (nonatomic, copy)   NSString *dashboardURL;
@@ -123,17 +124,19 @@
     if (@available(macOS 12.0, *)) {
         web.underPageBackgroundColor = startupBackground;
     }
-    web.layer.cornerRadius = 12.0;
-    web.layer.masksToBounds = YES;
-    web.layer.opaque = NO;
-    web.enclosingScrollView.drawsBackground = NO;
-    if ([web respondsToSelector:@selector(setValue:forKey:)]) {
-        @try {
-            [web setValue:@NO forKey:@"drawsBackground"];
-        } @catch (__unused NSException *exception) {
-            // Older WebKit builds do not expose drawsBackground on WKWebView.
-        }
-    }
+    // Keep the page's normal opaque backing. A separate native surface covers
+    // the remote WebKit layer until its first rendered shell is available.
+    NSView *content = [[NSView alloc] initWithFrame:frame];
+    content.wantsLayer = YES;
+    content.layer.cornerRadius = 12.0;
+    content.layer.masksToBounds = YES;
+    content.layer.backgroundColor = startupBackground.CGColor;
+    [content addSubview:web];
+    NSView *startupSurface = [[NSView alloc] initWithFrame:frame];
+    startupSurface.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    startupSurface.wantsLayer = YES;
+    startupSurface.layer.backgroundColor = startupBackground.CGColor;
+    [content addSubview:startupSurface];
 
     NSWindowStyleMask mask = NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel;
     AgentLoadPopoverPanel *panel = [[AgentLoadPopoverPanel alloc]
@@ -155,10 +158,11 @@
     panel.level = NSStatusWindowLevel;
     panel.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces
         | NSWindowCollectionBehaviorFullScreenAuxiliary;
-    panel.contentView = web;
+    panel.contentView = content;
 
     self.panel = panel;
     self.webView = web;
+    self.startupSurface = startupSurface;
 }
 
 - (void)ensureApplicationCanPresentUI {
@@ -487,6 +491,7 @@
     self.popoverOrigin = [self originForURL:u];
     if (![self.loadedURL isEqualToString:url]) {
         self.contentReady = NO;
+        self.startupSurface.hidden = NO;
         NSURLRequest *req = [NSURLRequest requestWithURL:u
             cachePolicy:NSURLRequestUseProtocolCachePolicy
             timeoutInterval:8.0];
@@ -500,6 +505,7 @@
     self.paintGeneration++;
     self.paintStarted = self.showRequestedAt;
     self.paintWasWarm = self.contentReady;
+    self.startupSurface.hidden = NO;
     [self positionPanelAnchored];
     if (!self.panel.isVisible) {
         // LaunchAgent-started CLI binaries are registered as background-only
@@ -570,7 +576,7 @@
 }
 
 - (void)notifyPopoverShown {
-    [self.webView evaluateJavaScript:[NSString stringWithFormat:@"window.agentLoadPaintGeneration=%lu;window.dispatchEvent(new Event('agentLoadPopoverShown')); if(document.documentElement.dataset.meaningfulReady==='true'){const generation=%lu;requestAnimationFrame(()=>requestAnimationFrame(()=>{if(document.documentElement.dataset.meaningfulReady==='true' && window.agentLoadPaintGeneration===generation)window.webkit.messageHandlers.agentLoadAction.postMessage({action:'popover_paint',generation});}));}",(unsigned long)self.paintGeneration,(unsigned long)self.paintGeneration] completionHandler:nil];
+    [self.webView evaluateJavaScript:[NSString stringWithFormat:@"window.agentLoadPaintGeneration=%lu;window.dispatchEvent(new Event('agentLoadPopoverShown')); if(document.getElementById('root')?.hasChildNodes()){const generation=%lu;requestAnimationFrame(()=>requestAnimationFrame(()=>{if(window.agentLoadPaintGeneration!==generation)return;const host=window.webkit.messageHandlers.agentLoadAction;host.postMessage({action:'popover_surface_ready',generation,theme:document.documentElement.dataset.theme});if(document.documentElement.dataset.meaningfulReady==='true')host.postMessage({action:'popover_paint',generation});}));}",(unsigned long)self.paintGeneration,(unsigned long)self.paintGeneration] completionHandler:nil];
 }
 
 - (void)notifyPopoverHidden {
@@ -674,13 +680,29 @@
         }
         if (![action isKindOfClass:[NSString class]]) return;
 
+        if ([action isEqualToString:@"popover_surface_ready"] && [body isKindOfClass:[NSDictionary class]]) {
+            NSDictionary *surface = (NSDictionary *)body;
+            BOOL light = [[surface objectForKey:@"theme"] isEqual:@"light"];
+            NSColor *background = light
+                ? [NSColor colorWithSRGBRed:244.0/255.0 green:247.0/255.0 blue:248.0/255.0 alpha:1.0]
+                : [NSColor colorWithSRGBRed:7.0/255.0 green:10.0/255.0 blue:14.0/255.0 alpha:1.0];
+            self.startupSurface.layer.backgroundColor = background.CGColor;
+            self.panel.contentView.layer.backgroundColor = background.CGColor;
+            if (@available(macOS 12.0, *)) self.webView.underPageBackgroundColor = background;
+            NSUInteger generation = [[surface objectForKey:@"generation"] unsignedIntegerValue];
+            if (self.panel.isVisible && generation > 0 && generation == self.paintGeneration) {
+                self.startupSurface.hidden = YES;
+                [self.panel.contentView displayIfNeeded];
+            }
+            return;
+        }
         if ([action isEqualToString:@"content_ready"]) {
             self.contentReady = [body isKindOfClass:[NSDictionary class]] && [[(NSDictionary *)body objectForKey:@"ready"] boolValue];
             return;
         }
         if ([action isEqualToString:@"popover_paint"]) {
             NSUInteger generation=[body isKindOfClass:[NSDictionary class]] ? [[(NSDictionary *)body objectForKey:@"generation"] unsignedIntegerValue] : 0;
-            if (self.panel.isVisible && self.contentReady && self.paintStarted > 0 && generation==self.paintGeneration) {
+            if (self.panel.isVisible && self.startupSurface.hidden && self.contentReady && self.paintStarted > 0 && generation==self.paintGeneration) {
                 double ms = (NSProcessInfo.processInfo.systemUptime-self.paintStarted)*1000.0;
                 self.paintStarted = 0;
                 agentLoadPopoverPainted(ms, self.paintWasWarm ? 1 : 0);

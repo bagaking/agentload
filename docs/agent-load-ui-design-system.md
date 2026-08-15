@@ -110,6 +110,12 @@ semantic layer before visual polish is accepted.
 
 ### Shared visual rules
 
+- Native Popover startup and reopen show an opaque surface in the selected
+  theme until the embedded page has rendered its shell. Only clipped corners
+  may remain transparent; an unpainted WebKit surface must not be exposed.
+  Shell readiness is separate from meaningful data readiness: loading and
+  error controls remain visible, and revealing the shell does not certify
+  snapshot completeness or first-paint performance.
 - Prefer flat material surfaces over nested card stacks.
 - Keep padding tight enough for repeated operational use.
 - Use thin separators and depth changes; avoid heavy line-box scaffolding and
