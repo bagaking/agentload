@@ -13125,34 +13125,41 @@ body[data-view="popover"] .instrument-readout-row.burst dd strong { color: var(-
 body[data-view="popover"] .instrument-readout-row.session dd strong { color: var(--accent); }
 body[data-view="popover"] .instrument-readout-row.mapping dd strong { color: var(--run); }
 
-.attention-strip {
+/* One planar strip: no frame around the strip or its chips. Review cues are
+   blue and active work green, so the two states never read alike. */
+.attention-strip,
+body[data-view="popover"] .attention-strip {
   display: grid;
-  gap: 6px;
-  padding: 7px 9px;
-  border: 1px solid color-mix(in srgb, var(--accent) 28%, transparent);
-  border-radius: 10px;
-  background: color-mix(in srgb, var(--accent) 6%, var(--panel));
+  gap: 5px;
+  margin: 2px 0;
+  padding: 7px 9px 8px;
+  border: 0;
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--console-material-2) 46%, transparent);
 }
 
 .attention-strip-head,
 .attention-strip-items {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 6px;
 }
 
 .attention-strip-head { justify-content: space-between; }
-.attention-strip-head span { display: inline-flex; align-items: center; gap: 5px; color: var(--fg); font-size: 10px; font-weight: 700; }
-.attention-strip-head em { color: var(--console-text-soft); font-size: 9px; font-style: normal; }
+.attention-strip-head span { display: inline-flex; align-items: center; gap: 5px; color: var(--fg); font-size: 11px; font-weight: 720; }
+.attention-strip-head em { color: var(--console-text-soft); font-size: 10px; font-style: normal; }
 .attention-strip-items { flex-wrap: wrap; }
-.attention-strip-item { display: inline-flex; align-items: center; gap: 5px; min-width: 0; padding: 4px 6px; border: 1px solid var(--line); border-radius: 6px; color: var(--fg); background: color-mix(in srgb, var(--panel) 80%, transparent); text-align: left; cursor: pointer; }
-.attention-strip-item strong { max-width: 110px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 9px; }
-.attention-strip-item small { color: var(--console-text-soft); font-size: 8px; white-space: nowrap; }
-.attention-strip-item.needs-review { border-color: color-mix(in srgb, var(--warn) 40%, transparent); }
-.attention-strip-item.working { border-color: color-mix(in srgb, var(--ok) 32%, transparent); }
-.attention-strip-dot { width: 5px; height: 5px; border-radius: 50%; background: var(--ok); }
-.attention-strip-item.needs-review .attention-strip-dot { background: var(--warn); }
-.attention-strip-unknown { color: var(--console-text-soft); font-size: 9px; }
+.attention-strip-item,
+body[data-view="popover"] .attention-strip-item { display: inline-flex; align-items: center; gap: 5px; min-width: 0; min-height: 24px; padding: 3px 8px 3px 7px; border: 0; border-radius: 999px; color: var(--fg); background: color-mix(in srgb, var(--fg) 5%, transparent); text-align: left; cursor: pointer; transition: background .14s ease; }
+.attention-strip-item:hover,
+.attention-strip-item:focus-visible { background: color-mix(in srgb, var(--fg) 10%, transparent); }
+.attention-strip-item:focus-visible { outline: 1.5px solid color-mix(in srgb, var(--accent-hi) 70%, transparent); outline-offset: 1px; }
+.attention-strip-item strong { max-width: 128px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10.5px; font-weight: 680; }
+.attention-strip-item small { color: var(--console-text-soft); font-size: 10px; white-space: nowrap; }
+.attention-strip-item.needs-review small { color: color-mix(in srgb, var(--accent-hi) 80%, var(--fg)); }
+.attention-strip-dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--ok); }
+.attention-strip-item.needs-review .attention-strip-dot { background: var(--accent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 24%, transparent); }
+.attention-strip-unknown { color: var(--console-text-soft); font-size: 10px; }
 
 @media (max-width: 430px) {
   body[data-view="popover"] .instrument-readout-row {

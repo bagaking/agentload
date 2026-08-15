@@ -1,6 +1,10 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import type { ActiveElementIdentity, PopoverView, RefreshReason, ViewportState } from "../types/app";
-import type { Snapshot } from "../types/snapshot";
+import type { Snapshot, TranscriptStats } from "../types/snapshot";
+
+// Facts from a partial cold-scan snapshot. They describe scan progress only;
+// the partial projection itself never becomes the displayed snapshot.
+export type PendingProgress = { startedAt: number; transcript?: TranscriptStats; processIncomplete: boolean };
 
 const DEFAULT_REFRESH_INTERVAL_MS = 300_000;
 const REFRESH_POLL_DELAYS_MS = [500, 1_000, 2_000, 4_000, 8_000] as const;
@@ -22,6 +26,7 @@ export function useSnapshotController({
 }) {
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [snapshotPending, setSnapshotPending] = useState(true);
+  const [pendingProgress, setPendingProgress] = useState<PendingProgress | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [refreshInterval, setRefreshInterval] = useState<number>(() => initialRefreshInterval());
@@ -71,6 +76,11 @@ export function useSnapshotController({
         // observer keeps the scan flight alive and a short retry will pick up
         // the complete evidence once it is ready.
         setSnapshotPending(true);
+        setPendingProgress((current) => ({
+          startedAt: current?.startedAt ?? Date.now(),
+          transcript: next.transcript_stats,
+          processIncomplete: Boolean(next.process_stats?.incomplete),
+        }));
         if (pendingRetryRef.current === null && surfaceVisible(view, popoverVisibleRef.current)) {
           pendingRetryRef.current = window.setTimeout(() => {
             pendingRetryRef.current = null;
@@ -80,6 +90,7 @@ export function useSnapshotController({
         return;
       }
       setSnapshotPending(false);
+      setPendingProgress(null);
       const token = next.refresh_slot_id || next.generated_at || "";
       if (token && token === lastRenderTokenRef.current) {
         snapshotRef.current = next;
@@ -253,6 +264,7 @@ export function useSnapshotController({
   return {
     snapshot,
     snapshotPending,
+    pendingProgress,
     error,
     refreshing,
     refreshInterval,

@@ -244,12 +244,51 @@ body[data-view="popover"] .popover-process-empty em {
     font-size: 7.8px;
   }
 
-  body[data-view="popover"] .online-process-panel .popover-process-metrics {
-    grid-template-columns: 38px 48px 51px minmax(58px, 1fr);
-  }
-
   body[data-view="popover"] .online-process-panel .popover-process-metrics > span {
-    gap: 2px;
-    padding-right: 3px;
+    gap: 3px;
+    padding-right: 4px;
   }
+}
+
+/* Fixed rails keep rows vertically scannable, sized for real values: a rail
+   may shorten its label, but the PID, CPU and memory values never ellipsize. */
+body[data-view="popover"] .online-process-panel .popover-process-mainline {
+  grid-template-columns: minmax(0, max-content) minmax(0, 1fr);
+  gap: 9px;
+}
+
+body[data-view="popover"] .online-process-panel .popover-process-mainline strong {
+  max-width: 128px;
+  font-size: 11px;
+}
+
+body[data-view="popover"] .online-process-panel .popover-process-mainline b {
+  font-size: 10px;
+}
+
+body[data-view="popover"] .online-process-panel .popover-process-host em {
+  font-size: 9.5px;
+}
+
+body[data-view="popover"] .online-process-panel .popover-process-metrics {
+  grid-template-columns: 62px 96px 68px minmax(74px, 1fr);
+}
+
+body[data-view="popover"] .online-process-panel .popover-process-metrics > span {
+  grid-template-columns: minmax(0, max-content) max-content;
+}
+
+body[data-view="popover"] .online-process-panel .popover-process-metrics > span + span {
+  padding-left: 8px;
+}
+
+body[data-view="popover"] .online-process-panel .popover-process-metrics b {
+  font-size: 9px;
+  letter-spacing: .02em;
+}
+
+body[data-view="popover"] .online-process-panel .popover-process-metrics strong {
+  overflow: visible;
+  font-size: 10.5px;
+  text-overflow: clip;
 }

@@ -7,7 +7,7 @@ body[data-view="popover"] .popover-footer {
   align-items: center;
   justify-content: space-between;
   gap: 6px;
-  min-height: 36px;
+  min-height: 40px;
   padding: 4px 8px;
   /* The cadence menu opens upward out of the footer. Every ancestor up to .app
      clips with overflow:hidden, which silently swallowed it — the button worked,
@@ -29,8 +29,8 @@ body[data-view="popover"] .footer-refresh {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  height: 22px;
-  padding: 0 4px;
+  height: 28px;
+  padding: 0 5px;
   color: var(--console-text-faint);
   background: transparent;
   border: 0;
@@ -79,7 +79,7 @@ body[data-view="popover"] .footer-cadence-pill {
   align-items: center;
   justify-content: center;
   min-width: 30px;
-  height: 22px;
+  height: 28px;
   padding: 0 6px;
   border: 0;
   border-radius: 5px;
@@ -160,74 +160,186 @@ body[data-view="popover"] .popover-footer-controls {
   justify-content: flex-end;
 }
 
-/* Surface, not outline — the tab rail reads as a tinted plate like the other
-   control clusters, with no hairline border of its own. */
+/* Fixed navigation slots. Every view keeps the same icon slot in every locale,
+   so switching never moves another entry; one plate slides between slots on
+   the compositor (transform only). The view name and its number-key shortcut
+   appear in a quick tooltip, and each panel carries its own heading. */
 body[data-view="popover"] .popover-view-switch {
+  --slot-w: 36px;
+  --slot-h: 28px;
+  position: relative;
   display: flex;
   align-items: center;
-  justify-content: center;
-  gap: 2px;
-  flex: 1 1 auto;
-  max-width: 250px;
+  justify-content: flex-start;
+  gap: 0;
+  flex: 0 0 auto;
+  width: auto;
+  min-width: 0;
+  max-width: none;
+  height: calc(var(--slot-h) + 4px);
   padding: 2px;
   border: 0;
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--console-material-2) 46%, transparent);
+  clip-path: none;
+}
+
+body[data-view="popover"] .popover-view-switch::before,
+body[data-view="popover"] .popover-view-switch button::before,
+body[data-view="popover"] .popover-view-switch button + button::before,
+body[data-view="popover"] .popover-view-switch button.is-active::after {
+  content: none;
+}
+
+body[data-view="popover"] .view-switch-plate {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: var(--slot-w);
+  height: var(--slot-h);
   border-radius: 7px;
-  background: color-mix(in srgb, var(--console-material-2) 52%, transparent);
+  background: color-mix(in srgb, var(--accent) 24%, var(--console-material-2));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 30%, transparent), 0 1px 6px color-mix(in srgb, var(--accent) 16%, transparent);
+  transform: translateX(calc(var(--active-slot, 0) * var(--slot-w)));
+  transition: transform .26s cubic-bezier(.2, .8, .2, 1);
+  will-change: transform;
+  pointer-events: none;
 }
 
 body[data-view="popover"] .popover-view-switch button {
-  flex: 0 1 auto;
-  gap: 0;
-  height: 24px;
-  padding: 0 7px;
-  font-size: 11px;
-  border-radius: 5px;
-  white-space: nowrap;
-  transition: background .18s ease, color .18s ease, padding .18s ease;
-}
-
-/* The selected tab reveals its label; the others keep only the icon. The label
-   is collapsed by width rather than removed, so it stays in the accessibility
-   tree and the reveal animates instead of snapping the row. */
-body[data-view="popover"] .popover-view-switch button span {
-  display: inline-block;
-  max-width: 0;
-  overflow: hidden;
-  opacity: 0;
-  text-overflow: ellipsis;
-  transition: max-width .18s ease, opacity .18s ease, margin-left .18s ease;
-}
-
-body[data-view="popover"] .popover-view-switch button.is-active span {
-  max-width: 72px;
-  margin-left: 4px;
-  opacity: 1;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  body[data-view="popover"] .popover-view-switch button,
-  body[data-view="popover"] .popover-view-switch button span {
-    transition: none;
-  }
+  position: relative;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  flex: 0 0 var(--slot-w);
+  width: var(--slot-w);
+  height: var(--slot-h);
+  min-height: var(--slot-h);
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--console-text-faint);
+  box-shadow: none;
+  clip-path: none;
+  transition: color .16s ease, background .16s ease;
 }
 
 body[data-view="popover"] .popover-view-switch button.is-active {
-  background: color-mix(in srgb, var(--accent) 22%, var(--console-material-2));
+  background: transparent;
   color: var(--fg);
 }
 
+body[data-view="popover"] .popover-view-switch button:hover:not(.is-active) {
+  color: var(--fg);
+  background: color-mix(in srgb, var(--console-line-soft) 40%, transparent);
+}
+
+body[data-view="popover"] .popover-view-switch button:focus-visible {
+  outline: 1.5px solid color-mix(in srgb, var(--accent-hi) 78%, transparent);
+  outline-offset: -2px;
+}
+
 body[data-view="popover"] .popover-view-switch button svg {
-  opacity: .68;
+  width: 14px;
+  height: 14px;
+  opacity: .72;
+  transition: opacity .16s ease, transform .2s cubic-bezier(.2, .8, .2, 1);
 }
 
 body[data-view="popover"] .popover-view-switch button.is-active svg {
   opacity: 1;
+  transform: scale(1.06);
+}
+
+/* The label stays in the accessibility tree; the slot shows only the icon. */
+body[data-view="popover"] .popover-view-switch .view-switch-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+body[data-view="popover"] .popover-view-switch button[data-tip]::after {
+  content: attr(data-tip);
+  position: absolute;
+  bottom: calc(100% + 7px);
+  left: 50%;
+  z-index: 45;
+  padding: 4px 7px;
+  border: 1px solid var(--border-strong);
+  border-radius: 5px;
+  background: var(--console-material-2);
+  color: var(--fg);
+  font: 600 10.5px/1.1 var(--font-sans, inherit);
+  white-space: nowrap;
+  opacity: 0;
+  transform: translate(-50%, 3px);
+  transition: opacity .12s ease, transform .12s ease;
+  pointer-events: none;
+}
+
+body[data-view="popover"] .popover-view-switch button[data-tip]:hover::after,
+body[data-view="popover"] .popover-view-switch button[data-tip]:focus-visible::after {
+  opacity: 1;
+  transform: translate(-50%, 0);
+  transition-delay: .18s;
+}
+
+body[data-view="popover"] .popover-view-switch button:first-of-type[data-tip]::after {
+  left: 0;
+  transform: translate(0, 3px);
+}
+
+body[data-view="popover"] .popover-view-switch button:first-of-type[data-tip]:hover::after,
+body[data-view="popover"] .popover-view-switch button:first-of-type[data-tip]:focus-visible::after {
+  transform: translate(0, 0);
+}
+
+body[data-view="popover"] .popover-view-switch button:last-of-type[data-tip]::after {
+  right: 0;
+  left: auto;
+  transform: translate(0, 3px);
+}
+
+body[data-view="popover"] .popover-view-switch button:last-of-type[data-tip]:hover::after,
+body[data-view="popover"] .popover-view-switch button:last-of-type[data-tip]:focus-visible::after {
+  transform: translate(0, 0);
+}
+
+:root[data-theme="light"] body[data-view="popover"] .popover-view-switch {
+  background: color-mix(in srgb, var(--console-material-2) 70%, transparent);
+}
+
+:root[data-theme="light"] body[data-view="popover"] .view-switch-plate {
+  background: color-mix(in srgb, var(--accent) 16%, var(--surface));
+}
+
+:root[data-theme="light"] body[data-view="popover"] .popover-view-switch button {
+  color: var(--fg-muted);
+  background: transparent;
+}
+
+:root[data-theme="light"] body[data-view="popover"] .popover-view-switch button.is-active {
+  color: var(--fg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  body[data-view="popover"] .view-switch-plate,
+  body[data-view="popover"] .popover-view-switch button,
+  body[data-view="popover"] .popover-view-switch button svg,
+  body[data-view="popover"] .popover-view-switch button[data-tip]::after {
+    transition: none;
+  }
 }
 
 body[data-view="popover"] .footer-link {
-  width: 26px;
-  min-width: 26px;
-  height: 22px;
+  width: 28px;
+  min-width: 28px;
+  height: 28px;
+  min-height: 28px;
   padding: 0;
   border-left-color: color-mix(in srgb, var(--console-line-soft) 62%, transparent);
 }

@@ -11,7 +11,7 @@ import { currentHasRecentMovement, currentKnownSessionCount, currentProcessPress
 import { LineageSummary } from "./lineage/LineageSummary";
 import { useLiveTokenRate } from "./live/useLiveTokenRate";
 import { TrendRangeRail, activeTrendRanges } from "./trend/TrendRangeRail";
-import { REFRESH_INTERVALS_MS, useSnapshotController } from "./snapshot/useSnapshotController";
+import { REFRESH_INTERVALS_MS, useSnapshotController, type PendingProgress } from "./snapshot/useSnapshotController";
 import { useLiveSystemResources } from "./system/useLiveSystemResources";
 import type { TrendLane, TrendRange } from "./trend/types";
 import type { PopoverView, ProjectMetricObject, ProjectMetricScope, RailItem, RailTab, RoleCounts, Selection, Theme } from "./types/app";
@@ -30,23 +30,36 @@ import "./styles/activity-process-trend.css";
 import "./styles/throughput-trend.css";
 import "./styles/online-processes.css";
 
-const TrendSuite = React.lazy(async () => {
-  const module = await import("./trend/TrendSuite");
-  return { default: module.TrendSuite };
-});
-const DiagnosticsPanel = React.lazy(async () => {
-  const module = await import("./diagnostics/DiagnosticsPanel");
-  return { default: module.DiagnosticsPanel };
-});
-const SystemResourceDeck = React.lazy(async () => {
-  const module = await import("./system/SystemResourceDeck");
-  return { default: module.SystemResourceDeck };
-});
-
-const KnowledgeWorkspace = React.lazy(async () => {
-  const module = await import("./knowledge/KnowledgeView");
-  return { default: module.KnowledgeView };
-});
+// One promise per chunk: hover/idle prefetch and React.lazy share it, so a tab
+// whose module already arrived renders without a Suspense fallback frame.
+function once<T>(load: () => Promise<T>): () => Promise<T> {
+  let pending: Promise<T> | null = null;
+  return () => {
+    pending ??= load().catch((error) => {
+      pending = null;
+      throw error;
+    });
+    return pending;
+  };
+}
+const loadTrendSuite = once(() => import("./trend/TrendSuite"));
+const loadDiagnostics = once(() => import("./diagnostics/DiagnosticsPanel"));
+const loadSystemDeck = once(() => import("./system/SystemResourceDeck"));
+const loadKnowledge = once(() => import("./knowledge/KnowledgeView"));
+const TrendSuite = React.lazy(async () => ({ default: (await loadTrendSuite()).TrendSuite }));
+const DiagnosticsPanel = React.lazy(async () => ({ default: (await loadDiagnostics()).DiagnosticsPanel }));
+const SystemResourceDeck = React.lazy(async () => ({ default: (await loadSystemDeck()).SystemResourceDeck }));
+const KnowledgeWorkspace = React.lazy(async () => ({ default: (await loadKnowledge()).KnowledgeView }));
+const POPOVER_VIEW_LOADERS: Partial<Record<PopoverView, () => Promise<unknown>>> = {
+  throughput: loadTrendSuite,
+  activity: loadTrendSuite,
+  system: loadSystemDeck,
+  knowledge: loadKnowledge,
+  diagnostics: loadDiagnostics,
+};
+function prefetchPopoverView(view: PopoverView) {
+  void POPOVER_VIEW_LOADERS[view]?.().catch(() => undefined);
+}
 
 const BRAND_NAME = "Agent Load";
 const INSPECTOR_INITIAL_LIMIT = 12;
@@ -91,7 +104,7 @@ function App() {
   const [trendSelection, setTrendSelection] = useState<Record<TrendLane, string | undefined>>({ history: undefined, runtime: undefined, throughput: undefined });
   const shellRef = useRef<HTMLDivElement | null>(null);
   const popoverResizeRequestRef = useRef<(() => void) | null>(null);
-  const { snapshot, snapshotPending, error, refreshing, refreshInterval, refreshSnapshot, chooseRefreshInterval, isSurfaceVisible, surfaceVisible } = useSnapshotController({ view, popoverView, shellRef });
+  const { snapshot, snapshotPending, pendingProgress, error, refreshing, refreshInterval, refreshSnapshot, chooseRefreshInterval, isSurfaceVisible, surfaceVisible } = useSnapshotController({ view, popoverView, shellRef });
   const liveTokenRate = useLiveTokenRate(surfaceVisible);
 
   useEffect(() => {
@@ -117,6 +130,28 @@ function App() {
   },[snapshot,snapshotPending,popoverView,theme]);
 
   const t = useCallback((key: string) => copy[lang][key] || copy.en[key] || key, [lang]);
+  const hasSnapshot = Boolean(snapshot);
+  useEffect(() => {
+    if (view !== "popover" || !hasSnapshot) return;
+    // Warm the other tab chunks once the first surface has painted, so a later
+    // switch mounts immediately instead of flashing a loading panel.
+    const timer = window.setTimeout(() => POPOVER_VIEWS.forEach(prefetchPopoverView), 900);
+    return () => window.clearTimeout(timer);
+  }, [hasSnapshot, view]);
+  useEffect(() => {
+    if (view !== "popover") return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || event.isComposing) return;
+      const target = event.target;
+      if (target instanceof HTMLElement && target.closest("input, textarea, select, [contenteditable]:not([contenteditable='false'])")) return;
+      const slot = Number(event.key);
+      if (!Number.isInteger(slot) || slot < 1 || slot > POPOVER_VIEWS.length) return;
+      event.preventDefault();
+      setPopoverView(POPOVER_VIEWS[slot - 1]);
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [view]);
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
     window.localStorage.setItem("agentload.theme", theme);
@@ -202,6 +237,7 @@ function App() {
             t={t}
             snapshot={snapshot}
             snapshotPending={snapshotPending}
+            pendingProgress={pendingProgress}
             liveTokenRate={liveTokenRate}
             error={error}
             selection={selection}
@@ -257,6 +293,7 @@ function PopoverSurface({
   t,
   snapshot,
   snapshotPending,
+  pendingProgress,
   liveTokenRate,
   error,
   selection,
@@ -271,6 +308,7 @@ function PopoverSurface({
   t: (key: string) => string;
   snapshot: Snapshot | null;
   snapshotPending: boolean;
+  pendingProgress: PendingProgress | null;
   liveTokenRate: LiveTokenRateSample | undefined;
   error: string | null;
   selection: Selection;
@@ -338,7 +376,7 @@ function PopoverSurface({
       </div></div>
     </main>
   );
-  if (!snapshot) return <EmptySurface t={t} compact error={error} pending={snapshotPending} />;
+  if (!snapshot) return <EmptySurface t={t} compact error={error} pending={snapshotPending} progress={pendingProgress} />;
   return (
     <main className="popover-surface">
       <div className="popover-current-surface" onPointerMove={onSurfacePointerMove}>
@@ -584,8 +622,9 @@ function PopoverFooter({
             <TrendRangeRail label={t("throughputHistorySpan")} range={effectiveRange} setRange={setTrendRange} activeRanges={activeRanges} focusKey={focusKey} />
           </div>
         ) : null}
-        <div className="popover-view-switch" role="tablist" aria-label={t("view")} onKeyDown={onTablistKeyDown}>
-          {POPOVER_VIEWS.map((view) => {
+        <div className="popover-view-switch" role="tablist" aria-label={t("view")} onKeyDown={onTablistKeyDown} style={{ "--active-slot": POPOVER_VIEWS.indexOf(popoverView) } as React.CSSProperties}>
+          <span className="view-switch-plate" aria-hidden="true" />
+          {POPOVER_VIEWS.map((view, index) => {
             const showReviewBadge = view === "online" && reviewCount > 0;
             const reviewTitle = showReviewBadge ? formatCopy(t("attentionAgentsTooltip"), { count: reviewCount }) : undefined;
             return (
@@ -597,13 +636,16 @@ function PopoverFooter({
               role="tab"
               aria-selected={popoverView === view}
               aria-controls={`popover-panel-${view}`}
+              aria-keyshortcuts={String(index + 1)}
               tabIndex={popoverView === view ? 0 : -1}
               data-focus-key={focusKey("popover-view", view)}
+              data-tip={`${reviewTitle || t(view)} · ${index + 1}`}
               onClick={() => setPopoverView(view)}
-              title={reviewTitle || t(view)}
+              onPointerEnter={() => prefetchPopoverView(view)}
+              onFocus={() => prefetchPopoverView(view)}
             >
-              {view === "knowledge" ? <BookOpen size={13} /> : view === "throughput" ? <Gauge size={13} /> : view === "activity" ? <TrendingUp size={13} /> : view === "online" ? <Activity size={13} /> : view === "system" ? <Server size={13} /> : <Radar size={13} />}
-              <span>{t(view)}</span>
+              {view === "knowledge" ? <BookOpen size={14} /> : view === "throughput" ? <Gauge size={14} /> : view === "activity" ? <TrendingUp size={14} /> : view === "online" ? <Activity size={14} /> : view === "system" ? <Server size={14} /> : <Radar size={14} />}
+              <span className="view-switch-label">{t(view)}</span>
               {showReviewBadge ? <strong className="view-attention-count" aria-label={reviewTitle}>{reviewCount}</strong> : null}
             </button>
             );
@@ -949,18 +991,43 @@ function ErrorBanner({ t, error, compact = false }: { t: (key: string) => string
   );
 }
 
-function EmptySurface({ t, compact = false, error = null, pending = false }: { t: (key: string) => string; compact?: boolean; error?: string | null; pending?: boolean }) {
+function EmptySurface({ t, compact = false, error = null, pending = false, progress = null }: { t: (key: string) => string; compact?: boolean; error?: string | null; pending?: boolean; progress?: PendingProgress | null }) {
   const title = pending ? t("samplingPendingTitle") : error ? t("noCurrentSnapshotTitle") : t("noData");
   const detail = pending ? t("samplingPendingDetail") : error ? t("noCurrentSnapshotDetail") : t("emptySub");
   return (
     <main className={compact ? "popover-surface" : "dashboard-surface"}>
       <ErrorBanner t={t} error={error} compact={compact} />
-      <section className="empty-pane">
+      <section className={`empty-pane ${pending ? "is-pending" : ""}`} aria-busy={pending}>
         <div className="empty-glyph"><Terminal size={34} /></div>
         <p className="empty-title">{title}</p>
         <p className="empty-sub">{detail}</p>
+        {pending && progress ? <ScanProgress t={t} progress={progress} /> : null}
       </section>
     </main>
+  );
+}
+
+// Counts from the partial cold-scan snapshot. Deferred files are background
+// history work, not a remaining-work denominator, so no percentage is shown.
+function ScanProgress({ t, progress }: { t: (key: string) => string; progress: PendingProgress }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+  const stats = progress.transcript;
+  const elapsed = Math.max(0, Math.round((now - progress.startedAt) / 1000));
+  return (
+    <dl className="scan-progress" role="status" aria-live="polite">
+      {stats ? (
+        <>
+          <div><dt>{t("scanProgressParsed")}</dt><dd>{(stats.parsed_files ?? 0).toLocaleString()}</dd></div>
+          <div><dt>{t("scanProgressDeferred")}</dt><dd>{(stats.deferred_files ?? 0).toLocaleString()}</dd></div>
+        </>
+      ) : null}
+      <div><dt>{t("scanProgressProcess")}</dt><dd>{progress.processIncomplete ? t("scanProgressRunning") : t("scanProgressDone")}</dd></div>
+      <div><dt>{t("scanProgressElapsed")}</dt><dd>{formatCopy(t("scanProgressSeconds"), { seconds: elapsed })}</dd></div>
+    </dl>
   );
 }
 

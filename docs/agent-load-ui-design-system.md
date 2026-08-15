@@ -614,8 +614,21 @@ semantic layer before visual polish is accepted.
   active-window movement, and main/subagent mix. Do not reduce it to unlabeled
   abbreviations, and do not count stopped subagents as human-review work.
 - Observation timestamp areas should expose the user-facing refresh cadence as
-  a compact click-to-cycle control. Raw refresh slot identifiers belong in
-  protocol metadata or diagnostics, not in primary dashboard chrome.
+  a compact control that lists the choices and marks the current one. Raw
+  refresh slot identifiers belong in protocol metadata or diagnostics, not in
+  primary dashboard chrome.
+- Popover view navigation uses fixed icon slots (36×28 CSS px): switching
+  views moves only the sliding selection plate, never the other entries. Names
+  live in the accessible label and a hover/focus tip with the slot number;
+  number keys 1–6 switch views when focus is not in a text field or IME
+  composition. Hovering or focusing a slot preloads that view's code so the
+  switch does not flash a loading panel.
+- Process rails show full values. PID, CPU, memory and mapped-session readouts
+  never ellipsize; the tool/project line yields space before a value does.
+- A cold first scan shows real progress (record files parsed, files deferred to
+  background, process sampling state, elapsed time), not static waiting copy.
+  It shows no percentage: deferred files are background work, not a remaining
+  denominator.
 - Multilingual UI copy is part of the design surface. New operator-facing text
   must be added to every supported locale with matching placeholder tokens.
 - Locale resources should stay in `ui/src/i18n.ts`; UI components should call

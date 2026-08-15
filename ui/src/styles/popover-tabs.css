@@ -22,6 +22,71 @@ body[data-view="popover"] .popover-view-panel[hidden] {
   display: none;
 }
 
+/* A shown panel settles in with opacity and a short lift on the compositor;
+   no layout property animates, so switching stays within one frame budget. */
+body[data-view="popover"] .popover-view-panel:not([hidden]) {
+  animation: popover-panel-enter .2s cubic-bezier(.2, .8, .2, 1);
+}
+
+@keyframes popover-panel-enter {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: none; }
+}
+
+body[data-view="popover"] .empty-pane.is-pending .empty-glyph {
+  position: relative;
+  overflow: hidden;
+}
+
+body[data-view="popover"] .empty-pane.is-pending .empty-glyph::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(100deg, transparent 30%, color-mix(in srgb, var(--accent-hi) 26%, transparent) 50%, transparent 70%);
+  transform: translateX(-100%);
+  animation: scan-sweep 1.6s ease-in-out infinite;
+}
+
+@keyframes scan-sweep {
+  to { transform: translateX(100%); }
+}
+
+.scan-progress {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, max-content));
+  gap: 6px 18px;
+  margin: 14px 0 0;
+  padding: 9px 12px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--console-material-2) 50%, transparent);
+}
+
+.scan-progress div {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  text-align: left;
+}
+
+.scan-progress dt {
+  color: var(--console-text-faint);
+  font-size: 10px;
+}
+
+.scan-progress dd {
+  margin: 0;
+  color: var(--fg);
+  font: 700 12px/1.1 var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  body[data-view="popover"] .popover-view-panel:not([hidden]),
+  body[data-view="popover"] .empty-pane.is-pending .empty-glyph::after {
+    animation: none;
+  }
+}
+
 body[data-view="popover"] .audit-shell,
 body[data-view="popover"] .trend-suite.compact,
 body[data-view="popover"] .system-shell {
