@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
 import { verifyCoverage, pageIdentity } from './verify_trajectory_source_store.mjs';
-import { matchedRawFocus, verifyAdjacentTransportPair } from './verify_trajectory_block_upgrade.mjs';
+import { matchedRawFocus, verifyAdjacentTransportPair, sameStoreLineage, observationInputDigest } from './verify_trajectory_block_upgrade.mjs';
+import { sourceStorageInputDigest, sourceStorageInputFiles } from './verify_trajectory_source_store.mjs';
+import { candidateInputDigest } from './trajectory_acceptance_inputs.mjs';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 
 const coverage = { complete: false, gaps: ['protocol_role_unavailable'], index: {
   known_sources: 2, decoded_sources: 2, searchable_sources: 2,
@@ -82,3 +86,24 @@ assert.throws(()=>check(different),/identities or raw/);
 const rawMismatch=identities(adjacent);rawMismatch[1][2]='e'.repeat(64);
 assert.throws(()=>check(adjacent,rawMismatch),/identities or raw/);
 console.log('Adjacent parity requires one instance, exact selectors, all 20 members/references and raw, with sealed ordered timestamps.');
+
+const volume='53ab9af8eaa24c7d9aab8d73aba7b5a9';
+assert.equal(sameStoreLineage({dev:29,ino:123},{dev:34,ino:'123'},volume,volume),true);
+assert.equal(sameStoreLineage({ino:123},{ino:124},volume,volume),false);
+assert.equal(sameStoreLineage({ino:123},{ino:123},volume,'a'.repeat(32)),false);
+assert.equal(sameStoreLineage({ino:123},{ino:123},undefined,undefined),false);
+assert.equal(sameStoreLineage({ino:123},{ino:123},'0'.repeat(32),'0'.repeat(32)),false);
+assert.equal(sameStoreLineage({ino:0},{ino:0},volume,volume),false);
+console.log('Cross-boot identity requires the exact nonzero volume UUID and target inode.');
+
+const root=process.cwd(),manifest={candidate_input_sha256:candidateInputDigest(root),source_input_sha256:sourceStorageInputDigest(root),
+ files:sourceStorageInputFiles.map(path=>({path,receipt:path}))};
+const read=path=>readFileSync(join(root,path),'utf8');
+assert.equal(observationInputDigest(root,manifest,read),manifest.source_input_sha256);
+for(const mutate of [m=>m.files.pop(),m=>m.files.push(m.files[0]),m=>m.files.reverse(),
+ m=>m.files[1]=m.files[0],m=>m.candidate_input_sha256='f'.repeat(64),m=>m.source_input_sha256='f'.repeat(64)]){
+ const changed=structuredClone(manifest);mutate(changed);assert.throws(()=>observationInputDigest(root,changed,read),/manifest|digest/);
+}
+assert.throws(()=>observationInputDigest(root,manifest,path=>read(path)+(path.startsWith('docs/')?'changed':'')),/requirements/);
+assert.throws(()=>observationInputDigest(root,manifest,path=>read(path)+(path.endsWith('verify_trajectory_block_upgrade.mjs')?'changed':'')),/digest/);
+console.log('Observation reuse rejects changed product inputs, missing/duplicate files and unreproducible verifier baselines.');

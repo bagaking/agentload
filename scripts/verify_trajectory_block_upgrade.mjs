@@ -4,14 +4,48 @@ import { existsSync, readFileSync, statSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
 import { DatabaseSync } from 'node:sqlite';
+import { createHash } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
 import { candidateInputDigest, fileDigest } from './trajectory_acceptance_inputs.mjs';
-import { sourceStorageInputDigest, sealedReceipt, stableFileDigest, pageIdentity, verifyRaw, verifySigning, verifyProtected } from './verify_trajectory_source_store.mjs';
+import { sourceStorageInputDigest, sourceStorageInputFiles, sealedReceipt, stableFileDigest, pageIdentity, verifyRaw, verifySigning, verifyProtected } from './verify_trajectory_source_store.mjs';
 
 const requireProof = (condition, message) => { if (!condition) throw Error(message); };
 const sha = x => /^[a-f0-9]{64}$/.test(x ?? '');
 const number = x => Number.isSafeInteger(x) && x >= 0;
 const sameFile = (a,b) => String(a.dev)===String(b.dev) && String(a.ino)===String(b.ino);
 const allocated = path => existsSync(path) ? statSync(path).blocks*512 : 0;
+
+export function observationInputDigest(root, manifest, read) {
+ requireProof(manifest?.candidate_input_sha256===candidateInputDigest(root) &&
+  JSON.stringify(manifest.files?.map(f=>f.path))===JSON.stringify(sourceStorageInputFiles), 'Observation input manifest differs from the product candidate.');
+ const hash=createHash('sha256').update(manifest.candidate_input_sha256);
+ const verifiers=new Set(['scripts/verify_trajectory_source_store.mjs','scripts/verify_trajectory_block_upgrade.mjs']);
+ for(const f of manifest.files) {
+  const bytes=read(f.receipt);
+  requireProof(verifiers.has(f.path) || bytes===readFileSync(join(root,f.path),'utf8'), 'Product requirements/build/input binding changed since observations.');
+  hash.update(f.path+'\0').update(bytes).update('\0');
+ }
+ const digest=hash.digest('hex');
+ requireProof(digest===manifest.source_input_sha256, 'Observation baseline does not reproduce its recorded input digest.');
+ return digest;
+}
+
+export function sameStoreLineage(current, historical, currentVolume, historicalVolume) {
+ return /^[a-f0-9]{32}$/.test(currentVolume??'') && currentVolume!=='0'.repeat(32) && currentVolume===historicalVolume &&
+  /^[1-9][0-9]*$/.test(String(current.ino)) && String(current.ino)===String(historical.ino);
+}
+
+function productionVolumeUUID(database) {
+ // The actual production store is on the macOS Data volume. Bind the UUID
+ // lookup to the target's device; a pathname alone cannot prove its volume.
+ const mount='/System/Volumes/Data', before=statSync(database), mounted=statSync(mount);
+ requireProof(before.dev===mounted.dev, 'Production store is outside the observed Data volume.');
+ const plist=execFileSync('/usr/sbin/diskutil',['info','-plist',mount],{encoding:'utf8'});
+ const uuid=plist.match(/<key>VolumeUUID<\/key>\s*<string>([A-Fa-f0-9-]+)<\/string>/)?.[1]?.replaceAll('-','').toLowerCase();
+ const point=plist.match(/<key>MountPoint<\/key>\s*<string>([^<]+)<\/string>/)?.[1];
+ requireProof(point===mount && sameFile(before,statSync(database)) && mounted.dev===statSync(mount).dev && /^[a-f0-9]{32}$/.test(uuid??''), 'Actual filesystem UUID is not bound to the production store.');
+ return uuid;
+}
 
 export function matchedRawFocus(query, {liveAudit = false} = {}) {
  const sessions = query.result.sessions;
@@ -51,6 +85,7 @@ export function verifySourceBlockUpgrade(root,p) {
  requireProof(p.history_file===history && p.database_path===database && realpathSync(database)===database, 'Block upgrade must use the actual production store.');
  const liveAudit = p.version === 3;
  requireProof(!liveAudit || p.live_audit_policy === 'raw_verified_unsealed_ranges', 'Live audit policy must be explicit.');
+ const observationInput=liveAudit ? observationInputDigest(root,json(p.observation_inputs),read) : p.input_sha256;
  const installed='/Applications/Agent Load.app/Contents/MacOS/agentload';
  requireProof(sha(p.binary_sha256) && fileDigest(installed)===p.binary_sha256 && fileDigest(join(root,'dist/Agent Load.app/Contents/MacOS/agentload'))===p.binary_sha256, 'Installed/built block candidates differ.');
  const build=json(p.build);
@@ -83,7 +118,8 @@ export function verifySourceBlockUpgrade(root,p) {
   requireProof(after.database_path===database && after.at>=maintenance.finished_at && after.version===3 && after.controls===before.controls && sameFile(upgraded.file,after.file) && after.file.sha256===finalReady.target_sha256 && after.exceptions===before.exceptions && after.blocks===upgraded.blocks && JSON.stringify(before.sources)===JSON.stringify(after.sources),'Packing changed canonical/control evidence.');
  }
  const fileBefore=statSync(database);
- requireProof(sameFile(fileBefore,after.file), 'Current store differs from the verified in-place target.');
+ const historicalVolume=ready.persistent_input_identity?.match(/^volume-v1:([a-f0-9]{32}):/)?.[1];
+ requireProof(liveAudit ? sameStoreLineage(fileBefore,after.file,productionVolumeUUID(database),historicalVolume) : sameFile(fileBefore,after.file), 'Current store differs from the verified in-place target.');
  for(const suffix of ['.source-migrating','.source-legacy','.source-ready.json']) requireProof(!existsSync(database+suffix),'Unfinished old source cutover remains.');
  const db=new DatabaseSync(database,{readOnly:true});
  try {
@@ -103,10 +139,18 @@ export function verifySourceBlockUpgrade(root,p) {
  requireProof(protection.before_sha256===before.protected_files.sha256 && protection.database_path===database && protection.input_sha256===(p.version===3?packingBuild.input_sha256:p.input_sha256),'Protected packing inventory is unbound.');
  for(const kind of ['sessions','history','usage','annotations']) verifyProtected(baseline[kind],protection[kind]);
  const catalog=json(p.source_catalog);
- requireProof(catalog.database_path===database && catalog.input_sha256===p.input_sha256 && Array.isArray(catalog.sources),'Source catalog is unbound.');
+ requireProof(catalog.database_path===database && catalog.input_sha256===observationInput && Array.isArray(catalog.sources),'Source catalog is unbound.');
  const queries=p.queries.map(json);
+ const verifyLaunch = q => {
+  if(!liveAudit) return;
+  const run=json(q.launch);
+  requireProof(run.pid===q.pid && run.binary_sha256===p.binary_sha256 && run.input_sha256===observationInput &&
+   run.history_file===history && run.database_path===database && run.endpoint==='http://127.0.0.1:8642' &&
+   Date.parse(q.at)>=Date.parse(run.listener_at), 'Query launch is unbound to its observed instance.');
+ };
  const queryIdentity = (q,text,state,transport) => {
-  requireProof(q && q.text===text && q.state===state && q.transport===transport && q.binary_sha256===p.binary_sha256 && q.input_sha256===p.input_sha256 && q.database_path===database && q.limit===20 && q.count===false && !q.error && !q.result?.error && Number.isFinite(q.elapsed_ms) && q.elapsed_ms>=0 && q.elapsed_ms<6000 && sameFile(q.target_file,after.file),`Real ${text}/${state}/${transport} query failed.`);
+  requireProof(q && q.text===text && q.state===state && q.transport===transport && q.binary_sha256===p.binary_sha256 && q.input_sha256===observationInput && q.database_path===database && q.limit===20 && q.count===false && !q.error && !q.result?.error && Number.isFinite(q.elapsed_ms) && q.elapsed_ms>=0 && q.elapsed_ms<6000 && sameFile(q.target_file,fileBefore),`Real ${text}/${state}/${transport} query failed.`);
+  verifyLaunch(q);
   const identities=pageIdentity(q.result,{allowAuditPending:liveAudit}), raw=json(q.raw);
   requireProof(raw.binary_sha256===p.binary_sha256 && !raw.error,'Actual raw evidence is unbound.');
   const focus = matchedRawFocus(q, {liveAudit});
@@ -135,13 +179,16 @@ export function verifySourceBlockUpgrade(root,p) {
  for(const text of ['research','bagakit-researcher']) {
   const pair=['cli','rpc'].map(transport=>{
    const q=counts.find(x=>x.text===text&&x.transport===transport);
-   requireProof(q?.binary_sha256===p.binary_sha256 && q.input_sha256===p.input_sha256 && q.count===true && !q.error && !q.result?.error && q.elapsed_ms>=0 && q.elapsed_ms<60000 && q.result.matched_total>0,'Real explicit count is missing.');
+   requireProof(q?.binary_sha256===p.binary_sha256 && q.input_sha256===observationInput && q.count===true && !q.error && !q.result?.error && q.elapsed_ms>=0 && q.elapsed_ms<60000 && q.result.matched_total>0,'Real explicit count is missing.');
+   requireProof(q.database_path===database && sameFile(q.target_file,fileBefore), 'Count target is unbound.');
+   verifyLaunch(q);
    return [q.result.matched_total,pageIdentity(q.result,{count:true,allowAuditPending:liveAudit})];
   });requireProof(JSON.stringify(pair[0])===JSON.stringify(pair[1]),'Explicit CLI/RPC counts differ.');
  }
  const growth=json(p.post_catchup),frames=read(growth.frames).trim().split('\n').filter(Boolean).map(JSON.parse);
- requireProof(frames.length>=2 && Date.parse(frames.at(-1).at)-Date.parse(frames[0].at)>=300000 && frames.every(f=>f.binary_sha256===p.binary_sha256&&f.input_sha256===p.input_sha256&&f.pending_sources===0&&f.database_path===database&&sameFile(f.target_file,after.file)&&f.available_bytes>=2**30),'Actual post-catchup 300s capacity window is incomplete.');
- for(const frame of frames){const q=json(frame.readiness);requireProof(q.binary_sha256===p.binary_sha256 && q.at===frame.at && !q.error,'Readiness frame is unbound.');pageIdentity(q.result,{allowAuditPending:liveAudit});}
+ requireProof(growth.binary_sha256===p.binary_sha256 && growth.input_sha256===observationInput && growth.database_path===database, 'Growth observation input is unbound.');
+ requireProof(frames.length>=2 && Date.parse(frames.at(-1).at)-Date.parse(frames[0].at)>=300000 && frames.every(f=>f.binary_sha256===p.binary_sha256&&f.input_sha256===observationInput&&f.pending_sources===0&&f.database_path===database&&sameFile(f.target_file,fileBefore)&&f.available_bytes>=2**30),'Actual post-catchup 300s capacity window is incomplete.');
+ for(const frame of frames){const q=json(frame.readiness);requireProof(q.binary_sha256===p.binary_sha256 && q.input_sha256===observationInput && q.at===frame.at && !q.error,'Readiness frame is unbound.');pageIdentity(q.result,{allowAuditPending:liveAudit});}
  requireProof(growth.unchanged_sources_rewritten===0 && growth.start_allocated_bytes===frames[0].allocated_bytes && growth.end_allocated_bytes===frames.at(-1).allocated_bytes && stableFileDigest(database)===frames.at(-1).target_file.sha256,'Growth/checkpoint or final target differs.');
  const capacity=json(p.capacity),samples=read(capacity.frames).trim().split('\n').filter(Boolean).map(JSON.parse);
  requireProof(samples.length>=2 && samples[0].at<=maintenance.started_at && samples.at(-1).at>=maintenance.finished_at && samples.every(s=>s.available_bytes>=2**30 && s.whole_shadows===0 && number(s.journal_allocated_bytes)&&number(s.swap_allocated_bytes)),'Actual preserving in-place peak-space observations are missing.');

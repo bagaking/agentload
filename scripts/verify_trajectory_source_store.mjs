@@ -8,11 +8,13 @@ import { DatabaseSync } from 'node:sqlite';
 import { verifySourceBlockUpgrade } from './verify_trajectory_block_upgrade.mjs';
 import { candidateInputDigest, fileDigest } from './trajectory_acceptance_inputs.mjs';
 
+export const sourceStorageInputFiles = ['build_macos_app.sh', 'docs/trajectory-requirements.md',
+    'docs/api-reference.md', 'scripts/verify_trajectory_source_store.mjs',
+    'scripts/trajectory_acceptance_inputs.mjs','scripts/verify_trajectory_block_upgrade.mjs'];
+
 export function sourceStorageInputDigest(root) {
   const hash = createHash('sha256').update(candidateInputDigest(root));
-  for (const path of ['build_macos_app.sh', 'docs/trajectory-requirements.md',
-    'docs/api-reference.md', 'scripts/verify_trajectory_source_store.mjs',
-    'scripts/trajectory_acceptance_inputs.mjs','scripts/verify_trajectory_block_upgrade.mjs']) {
+  for (const path of sourceStorageInputFiles) {
     hash.update(path + '\0').update(readFileSync(join(root, path))).update('\0');
   }
   return hash.digest('hex');
