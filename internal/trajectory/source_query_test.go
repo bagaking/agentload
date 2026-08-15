@@ -81,6 +81,63 @@ type witnessDecoder struct {
 	release <-chan struct{}
 }
 
+func TestTrajectorySourceQueryCountKeepsReadersBusyBehindSlowSource(t *testing.T) {
+	f := newSourceStoreFixture(t)
+	var states []*sourceState
+	var decoders []*witnessDecoder
+	for i := 0; i < 12; i++ {
+		d := &witnessDecoder{}
+		s, st := replayFixture(t, "codex", d, request("research witness"))
+		importFixtureFacts(t, f, st, canonicalFixtureFacts(t, s, st))
+		states, decoders = append(states, st), append(decoders, d)
+	}
+	readiness, err := f.readiness(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	entered, firstRelease, ready := make(chan struct{}, len(states)), make(chan struct{}), make(chan struct{})
+	close(ready)
+	var active atomic.Int64
+	for i, d := range decoders {
+		d.calls.Store(0)
+		d.active, d.entered, d.release = &active, entered, ready
+		if i == 0 {
+			d.release = firstRelease
+		}
+	}
+	var visited []string
+	done := make(chan error, 1)
+	go func() {
+		done <- f.visitSessionWitnesses(context.Background(), snapshot.TrajectorySelector{Text: "research", Count: true}, states, readiness, func(st *sourceState, summary snapshot.TrajectorySession) error {
+			if len(summary.MatchedIDs) != 1 {
+				return errors.New("verified witness missing")
+			}
+			visited = append(visited, sessionID(st))
+			return nil
+		})
+	}()
+	timer := time.NewTimer(3 * time.Second)
+	defer timer.Stop()
+	for range states {
+		select {
+		case <-entered:
+		case <-timer.C:
+			close(firstRelease)
+			<-done
+			t.Fatal("slow first source prevented remaining count readers from advancing")
+		}
+	}
+	close(firstRelease)
+	if err := <-done; err != nil || active.Load() != 0 || len(visited) != len(states) {
+		t.Fatal("count reader failed to join or consume every source", visited, err)
+	}
+	for i, st := range states {
+		if visited[i] != sessionID(st) || decoders[i].calls.Load() != 1 {
+			t.Fatal("count work duplicated or completion order changed source order", visited)
+		}
+	}
+}
+
 func (d *witnessDecoder) Decode(raw []byte, ctx DecodeContext) ([]snapshot.TrajectoryEvent, error) {
 	if d.calls.Add(1) == 1 && d.entered != nil {
 		d.active.Add(1)
@@ -92,7 +149,7 @@ func (d *witnessDecoder) Decode(raw []byte, ctx DecodeContext) ([]snapshot.Traje
 }
 
 func TestTrajectorySourceQueryWitnessesReadConcurrentlyAndJoinInOrder(t *testing.T) {
-	for _, mode := range []string{"success", "cancel", "replace", "grow", "count-grow"} {
+	for _, mode := range []string{"success", "cancel", "replace", "grow", "count-success", "count-cancel", "count-replace", "count-grow"} {
 		t.Run(mode, func(t *testing.T) {
 			f := newSourceStoreFixture(t)
 			var states []*sourceState
@@ -119,7 +176,7 @@ func TestTrajectorySourceQueryWitnessesReadConcurrentlyAndJoinInOrder(t *testing
 			}
 			done := make(chan result, 1)
 			go func() {
-				page, err := f.query(ctx, snapshot.TrajectorySelector{Collection: "sessions", Text: "research", Limit: 4, Count: mode == "count-grow"}, states, coverage("test"))
+				page, err := f.query(ctx, snapshot.TrajectorySelector{Collection: "sessions", Text: "research", Limit: 4, Count: strings.HasPrefix(mode, "count-")}, states, coverage("test"))
 				done <- result{page, err}
 			}()
 			timer := time.NewTimer(3 * time.Second)
@@ -138,9 +195,9 @@ func TestTrajectorySourceQueryWitnessesReadConcurrentlyAndJoinInOrder(t *testing
 				<-done
 				t.Fatal("witness concurrency exceeded its bound")
 			}
-			if mode == "cancel" {
+			if mode == "cancel" || mode == "count-cancel" {
 				cancel()
-			} else if mode == "replace" {
+			} else if mode == "replace" || mode == "count-replace" {
 				if err := os.WriteFile(states[0].Path, []byte(request("rewritten")), 0600); err != nil {
 					close(release)
 					<-done
@@ -154,12 +211,15 @@ func TestTrajectorySourceQueryWitnessesReadConcurrentlyAndJoinInOrder(t *testing
 			if active.Load() != 0 {
 				t.Fatal("request returned before its source readers joined")
 			}
-			if mode == "success" {
+			if mode == "success" || mode == "count-success" {
 				if r.err != nil || len(r.page.Sessions) != 4 || r.page.Next == "" {
 					t.Fatal("parallel witness page failed", r.page, r.err)
 				}
+				if mode == "count-success" && (r.page.MatchedTotal == nil || *r.page.MatchedTotal != len(states)) {
+					t.Fatal("exact count changed", r.page)
+				}
 				for i, session := range r.page.Sessions {
-					if session.ID != sessionID(states[i]) || session.MatchedCount != nil || len(session.MatchedIDs) != 1 {
+					if session.ID != sessionID(states[i]) || (mode == "success" && session.MatchedCount != nil) || (mode == "count-success" && exactMatchCount(session.MatchedCount) != 1) || len(session.MatchedIDs) != 1 {
 						t.Fatal("completion order changed page identity or count", session)
 					}
 				}
@@ -174,7 +234,7 @@ func TestTrajectorySourceQueryWitnessesReadConcurrentlyAndJoinInOrder(t *testing
 				}
 			} else {
 				want := ErrStale
-				if mode == "cancel" {
+				if mode == "cancel" || mode == "count-cancel" {
 					want = context.Canceled
 				}
 				if !errors.Is(r.err, want) || len(r.page.Sessions) != 0 || r.page.Next != "" {
@@ -265,7 +325,7 @@ func TestTrajectorySourceQueryPageCountsJoinBeforePublication(t *testing.T) {
 				t.Fatal("page published before all exact readers joined")
 			default:
 			}
-			if mode == "cancel" {
+			if mode == "cancel" || mode == "count-cancel" {
 				cancel()
 			} else if mode == "replace" {
 				if err := os.WriteFile(states[0].Path, []byte(request("changed body")), 0600); err != nil {
@@ -287,7 +347,7 @@ func TestTrajectorySourceQueryPageCountsJoinBeforePublication(t *testing.T) {
 				}
 			} else {
 				want := ErrStale
-				if mode == "cancel" {
+				if mode == "cancel" || mode == "count-cancel" {
 					want = context.Canceled
 				}
 				if !errors.Is(r.err, want) || len(r.page.Sessions) != 0 || len(r.page.Events) != 0 || r.page.Next != "" || r.page.MatchedTotal != nil {

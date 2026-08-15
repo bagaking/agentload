@@ -337,13 +337,97 @@ func (f *sourceStore) visitSessionWitnesses(ctx context.Context, q snapshot.Traj
 		}
 	}
 	type witness struct {
-		summary snapshot.TrajectorySession
-		err     error
+		id, preview string
+		err         error
 	}
 	readCtx, cancel := context.WithCancel(ctx)
 	var readers sync.WaitGroup
 	defer func() { cancel(); readers.Wait() }()
 	const workers = 4
+	read := func(i int) witness {
+		st, p := eligible[i], readiness[eligible[i].ID]
+		var result witness
+		if st.Generation != "" && p.generation == st.Generation && p.complete && p.count != 0 {
+			// Both modes count session membership from one exact witness.
+			// Only completeSessionPage needs every matching event.
+			result.err = f.walkSourceCandidateRanges(readCtx, st, func(filter *sourceFilter) bool { return filter.maybe(q) }, &p, true, &q, func(fact sourceFact) error {
+				if !matches(fact.event, q) {
+					return nil
+				}
+				result.id = fact.event.ID
+				result.preview = matchPreview(fact.event, q)
+				return io.EOF
+			})
+			if errors.Is(result.err, io.EOF) {
+				result.err = nil
+			}
+		}
+		return result
+	}
+	summary := func(st *sourceState, result witness) snapshot.TrajectorySession {
+		out := cachedSession(st)
+		if result.id != "" {
+			out.MatchedIDs = []string{result.id}
+			out.MatchedPreview = result.preview
+		}
+		return out
+	}
+	if q.Count {
+		// Count consumes every eligible source. Independent readers take the
+		// next job immediately; a slow earlier source cannot idle other slots.
+		jobs := make(chan int, workers)
+		failures := make(chan error, workers)
+		results := make([]witness, len(eligible))
+		for worker := 0; worker < min(workers, len(eligible)); worker++ {
+			readers.Add(1)
+			go func() {
+				defer readers.Done()
+				for {
+					select {
+					case <-readCtx.Done():
+						return
+					case i, ok := <-jobs:
+						if !ok {
+							return
+						}
+						results[i] = read(i)
+						if results[i].err != nil {
+							failures <- results[i].err
+							return
+						}
+					}
+				}
+			}()
+		}
+		for i := range eligible {
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case err := <-failures:
+				return err
+			case jobs <- i:
+			}
+		}
+		close(jobs)
+		readers.Wait()
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		select {
+		case err := <-failures:
+			return err
+		default:
+		}
+		for i, st := range eligible {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			if err := visit(st, summary(st, results[i])); err != nil {
+				return err
+			}
+		}
+		return ctx.Err()
+	}
 	var jobs [workers]chan int
 	var pending [workers]chan witness
 	for worker := 0; worker < min(workers, len(eligible)); worker++ {
@@ -357,23 +441,7 @@ func (f *sourceStore) visitSessionWitnesses(ctx context.Context, q snapshot.Traj
 				case <-readCtx.Done():
 					return
 				case i := <-jobs[worker]:
-					st, p := eligible[i], readiness[eligible[i].ID]
-					result := witness{summary: cachedSession(st)}
-					if st.Generation != "" && p.generation == st.Generation && p.complete && p.count != 0 {
-						// Both modes count session membership from one exact witness.
-						// Only completeSessionPage needs every matching event.
-						result.err = f.walkSourceCandidateRanges(readCtx, st, func(filter *sourceFilter) bool { return filter.maybe(q) }, &p, true, &q, func(fact sourceFact) error {
-							if !matches(fact.event, q) {
-								return nil
-							}
-							result.summary.MatchedIDs = []string{fact.event.ID}
-							result.summary.MatchedPreview = matchPreview(fact.event, q)
-							return io.EOF
-						})
-						if errors.Is(result.err, io.EOF) {
-							result.err = nil
-						}
-					}
+					result := read(i)
 					select {
 					case <-readCtx.Done():
 						return
@@ -401,15 +469,16 @@ func (f *sourceStore) visitSessionWitnesses(ctx context.Context, q snapshot.Traj
 		if err := ctx.Err(); err != nil {
 			return err
 		}
+		out := summary(st, result)
 		if result.err != nil {
-			if q.Count || !errors.Is(result.err, errQuerySourceChanged) {
+			if !errors.Is(result.err, errQuerySourceChanged) {
 				return result.err
 			}
-			result.summary.MatchedIDs = []string{}
-			result.summary.MatchedPreview = ""
-			gap(&result.summary.Coverage, "source_changed_during_query:"+st.ID)
+			out.MatchedIDs = []string{}
+			out.MatchedPreview = ""
+			gap(&out.Coverage, "source_changed_during_query:"+st.ID)
 		}
-		if err := visit(st, result.summary); err != nil {
+		if err := visit(st, out); err != nil {
 			if errors.Is(err, io.EOF) {
 				return nil
 			}
