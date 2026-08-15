@@ -119,6 +119,24 @@ Context ID 绑定来源代际、scope 和原生锚点。成员可以 recorded、
 - 检索与核验支持取消；关闭内容访问和来源变化仍立即使旧证据不可复用。
   查询不新增正文副本、向量库或另一份经验索引。
 
+用户要求“优化项目的索引能力，以及提供相关的 `--skill`，让 agentload 在
+trajectory 分析方面更加有用，让 agent 使用 agent load 能更趋近于 RSI”。
+已接受的设计：
+
+- 项目范围：sessions/events 支持 `workspace` 选择器，按会话已索引部分最近
+  记录的工作目录匹配该目录及其子目录；会话返回 `working_directory`。没有记录
+  工作目录的会话不能归入任何项目，返回 `workspace_unrecorded` 覆盖缺口，
+  不静默排除，也不按路径名、符号链接或时间推断归属。其他集合和 watch 拒绝
+  该选择器。复用已有来源断点，不新增索引或正文副本。
+- 行动前简报：`agentload traj recall WORDS --workspace .` 组合一页会话命中
+  （含命中原句和事件 ID）与同词的有效知识记录，作为 `query → get → annotate`
+  的第一步；只投影服务结果，不另做搜索或结论判定。无命中且覆盖不全时只说
+  “当前未找到”。
+- Agent Skill：`agentload --skill` 输出随二进制内嵌的 `SKILL.md`，
+  `--skill --dir DIR` 原子安装到 `DIR/agentload/SKILL.md`。Skill 规定行动前检索、
+  读原文、按覆盖缺口诚实表述、行动后用自己会话的事件写候选/验证/反例，
+  并要求由人决定是否开启内容访问。Agent Load 仍不执行候选、评测或回放。
+
 这是一条可复用的证据检索路径，尚不宣称自动提取所有任务级正确/错误做法，
 也不提供语义相似检索、因果证明或自动执行旧命令。
 

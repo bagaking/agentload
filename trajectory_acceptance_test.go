@@ -153,6 +153,96 @@ func TestTrajectoryAcceptanceLiteralSkillSearch(t *testing.T) {
 	}
 }
 
+func TestTrajectoryRecallScopesSessionsToRecordedWorkspace(t *testing.T) {
+	root := t.TempDir()
+	app, _ := trajectoryAcceptanceApp(t, root)
+	instance := filepath.Join(app.trajectoryAccess.root, "instance.json")
+	var stdout, stderr bytes.Buffer
+	if code := runTrajectoryCLI([]string{"recall", "Proxy", "--workspace", root, "--format", "json", "--instance-file", instance}, &stdout, &stderr); code != 0 {
+		t.Fatal(stderr.String())
+	}
+	var brief struct{ Sessions, Knowledge snapshot.TrajectoryQueryResult }
+	if err := json.Unmarshal(stdout.Bytes(), &brief); err != nil {
+		t.Fatal(err)
+	}
+	agents := []string{}
+	for _, session := range brief.Sessions.Sessions {
+		agents = append(agents, session.Agent)
+		if session.WorkingDirectory != root || session.MatchedPreview == "" || len(session.MatchedIDs) == 0 {
+			t.Fatal("recall session lost its directory or matched evidence", session)
+		}
+	}
+	// Claude and Grok fixtures record no working directory; they cannot be
+	// placed inside the workspace and must surface as a coverage gap.
+	if !slices.Contains(agents, "codex") || slices.Contains(agents, "claude") || slices.Contains(agents, "grok") {
+		t.Fatal("workspace recall selected the wrong sessions", agents)
+	}
+	if !slices.Contains(brief.Sessions.Coverage.Gaps, "workspace_unrecorded") {
+		t.Fatal("unplaced sessions were silently dropped", brief.Sessions.Coverage.Gaps)
+	}
+	found := false
+	for _, k := range brief.Knowledge.Knowledge {
+		found = found || k.Kind == "candidate" && strings.Contains(k.Text, "general solution is unverified")
+	}
+	if !found {
+		t.Fatal("recall omitted the matching knowledge candidate", brief.Knowledge.Knowledge)
+	}
+
+	stdout.Reset()
+	if code := runTrajectoryCLI([]string{"recall", "Proxy", "--workspace", root, "--instance-file", instance}, &stdout, &stderr); code != 0 {
+		t.Fatal(stderr.String())
+	}
+	for _, want := range []string{"cwd: " + root, "match: ", "candidate", "workspace_unrecorded", "agentload traj get e."} {
+		if !strings.Contains(stdout.String(), want) {
+			t.Fatalf("recall text lacks %q:\n%s", want, stdout.String())
+		}
+	}
+
+	t.Chdir(root)
+	stdout.Reset()
+	if code := runTrajectoryCLI([]string{"query", "sessions", "--workspace", ".", "--format", "json", "--instance-file", instance}, &stdout, &stderr); code != 0 {
+		t.Fatal(stderr.String())
+	}
+	var relative snapshot.TrajectoryQueryResult
+	if err := json.Unmarshal(stdout.Bytes(), &relative); err != nil || len(relative.Sessions) == 0 {
+		t.Fatal("relative workspace did not resolve to the current directory", stdout.String(), err)
+	}
+	for _, session := range relative.Sessions {
+		if session.WorkingDirectory != root {
+			t.Fatal("relative workspace crossed projects", session)
+		}
+	}
+	if code := runTrajectoryCLI([]string{"recall", "--instance-file", instance}, &stdout, &stderr); code != 2 {
+		t.Fatal("recall without words was accepted")
+	}
+}
+
+func TestSkillPrintsAndInstallsEmbeddedSkill(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	if code := runSkillCLI(nil, &stdout, &stderr); code != 0 || !bytes.Equal(stdout.Bytes(), agentSkill) {
+		t.Fatal("skill print", code, stderr.String())
+	}
+	if !bytes.HasPrefix(agentSkill, []byte("---\nname: agentload\n")) || !bytes.Contains(agentSkill, []byte("traj recall")) {
+		t.Fatal("embedded skill lacks its front matter or recall entry")
+	}
+	dir := t.TempDir()
+	for range 2 {
+		stdout.Reset()
+		if code := runSkillCLI([]string{"--dir", dir}, &stdout, &stderr); code != 0 {
+			t.Fatal(stderr.String())
+		}
+	}
+	path := filepath.Join(dir, "agentload", "SKILL.md")
+	installed, err := os.ReadFile(path)
+	if err != nil || !bytes.Equal(installed, agentSkill) || strings.TrimSpace(stdout.String()) != path {
+		t.Fatal("skill install", err, stdout.String())
+	}
+	entries, _ := os.ReadDir(filepath.Dir(path))
+	if len(entries) != 1 {
+		t.Fatal("install left temporary files", entries)
+	}
+}
+
 func TestTrajectoryUIFixture(t *testing.T) {
 	path := os.Getenv("AGENTLOAD_TRAJECTORY_TEST_INSTANCE_FILE")
 	if path == "" {

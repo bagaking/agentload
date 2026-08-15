@@ -23,7 +23,7 @@ var relationKinds = map[string]bool{
 }
 
 func graphSelector(q snapshot.TrajectorySelector, collection string) (snapshot.TrajectorySelector, error) {
-	if q.ContextID != "" || q.ContextScope != "" {
+	if q.ContextID != "" || q.ContextScope != "" || q.Workspace != "" {
 		return q, ErrInvalid
 	}
 	if q.Collection != "" && q.Collection != collection {

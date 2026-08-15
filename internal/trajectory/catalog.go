@@ -4,6 +4,7 @@ import (
 	"agentload/internal/snapshot"
 	"context"
 	"encoding/json"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -11,6 +12,43 @@ import (
 
 func plainCatalogSelector(q snapshot.TrajectorySelector) bool {
 	return q.Text == "" && q.Tool == "" && q.Skill == "" && q.Kind == "" && q.Role == "" && q.ActorID == "" && q.ActorKind == "" && q.EntityKind == "" && q.EntityID == "" && q.Predicate == "" && q.ContextID == ""
+}
+
+// sourceSelected applies the selector fields that are decided per source
+// before any event is read.
+func sourceSelected(q snapshot.TrajectorySelector, st *sourceState) bool {
+	return (q.Agent == "" || q.Agent == st.Agent) && (q.SessionID == "" || q.SessionID == sessionID(st)) && workspaceContains(q.Workspace, sessionWorkingDirectory(st))
+}
+
+func sessionWorkingDirectory(st *sourceState) string {
+	if cwd := st.checkpoint.WorkingDirectory; filepath.IsAbs(cwd) {
+		return filepath.Clean(cwd)
+	}
+	return ""
+}
+
+func workspaceContains(workspace, cwd string) bool {
+	if workspace == "" {
+		return true
+	}
+	if cwd == "" {
+		return false
+	}
+	return cwd == workspace || workspace == "/" || strings.HasPrefix(cwd, workspace+"/")
+}
+
+// A workspace selector cannot place a session that recorded no working
+// directory, so the result says those sessions were not classified.
+func workspaceCoverage(q snapshot.TrajectorySelector, states []*sourceState, cov *snapshot.TrajectoryCoverage) {
+	if q.Workspace == "" {
+		return
+	}
+	for _, st := range states {
+		if st.checkpoint.EventCount > 0 && sessionWorkingDirectory(st) == "" && (q.Agent == "" || q.Agent == st.Agent) && (q.SessionID == "" || q.SessionID == sessionID(st)) {
+			gap(cov, "workspace_unrecorded")
+			return
+		}
+	}
 }
 
 func cachedSession(st *sourceState) snapshot.TrajectorySession {
@@ -25,7 +63,7 @@ func cachedSession(st *sourceState) snapshot.TrajectorySession {
 	}
 	tools := append([]string{}, c.Tools...)
 	sort.Strings(tools)
-	out := snapshot.TrajectorySession{ID: sessionID(st), NativeID: native, Agent: st.Agent, Title: title, LastAction: c.LastAction, LastEvent: c.LastEvent, EventCount: c.EventCount, MatchedIDs: []string{}, Tools: tools, Coverage: c.Coverage}
+	out := snapshot.TrajectorySession{ID: sessionID(st), NativeID: native, Agent: st.Agent, Title: title, LastAction: c.LastAction, LastEvent: c.LastEvent, EventCount: c.EventCount, MatchedIDs: []string{}, WorkingDirectory: sessionWorkingDirectory(st), Tools: tools, Coverage: c.Coverage}
 	if len(out.NativeID) > 256 {
 		out.NativeID = ""
 		gap(&out.Coverage, "native_id_omitted_for_size")
@@ -58,7 +96,7 @@ func (s *Service) querySessionCatalog(ctx context.Context, q snapshot.Trajectory
 		if ctx.Err() != nil {
 			return out, ctx.Err()
 		}
-		if st.checkpoint.EventCount == 0 || (q.Agent != "" && q.Agent != st.Agent) || (q.SessionID != "" && q.SessionID != sessionID(st)) {
+		if st.checkpoint.EventCount == 0 || !sourceSelected(q, st) {
 			continue
 		}
 		if matched >= start && len(out.Sessions) < q.Limit {

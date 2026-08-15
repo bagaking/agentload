@@ -111,8 +111,11 @@ type TrajectorySession struct {
 	MatchedIDs   []string   `json:"matched_ids"`
 	// MatchedPreview is an excerpt from the first matched event, not the last
 	// action or an inferred account of the session.
-	MatchedPreview string             `json:"matched_preview,omitempty"`
-	Tools          []string           `json:"tools"`
+	MatchedPreview string `json:"matched_preview,omitempty"`
+	// WorkingDirectory is the latest working directory the session recorded
+	// in its indexed prefix. Empty means none was recorded, not "no project".
+	WorkingDirectory string             `json:"working_directory,omitempty"`
+	Tools            []string           `json:"tools"`
 	Coverage       TrajectoryCoverage `json:"coverage"`
 }
 
@@ -133,6 +136,7 @@ type TrajectorySelector struct {
 	Predicate    string `json:"predicate,omitempty"`
 	Role         string `json:"role,omitempty"`
 	Agent        string `json:"agent,omitempty"`
+	Workspace    string `json:"workspace,omitempty"` // absolute path; matches the directory and its descendants
 	ContextID    string `json:"context_id,omitempty"`
 	ContextScope string `json:"context_scope,omitempty"`
 	Limit        int    `json:"limit,omitempty"`

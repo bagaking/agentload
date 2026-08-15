@@ -40,6 +40,16 @@ turned off again; queries, evidence reads, and annotations require it. See the
 [knowledge workflow](docs/trajectory-product-scenario.md) and
 [API reference](docs/api-reference.md) for selectors, pagination, and watch.
 
+Coding agents can check past sessions before they act and record what they
+verified afterwards. `traj recall` gives one brief of matching sessions in the
+current project plus related knowledge records, and `--skill` prints or
+installs the agent skill that describes this loop:
+
+```sh
+./dist/"Agent Load.app"/Contents/MacOS/agentload traj recall "proxy timeout" --workspace .
+./dist/"Agent Load.app"/Contents/MacOS/agentload --skill --dir ~/.claude/skills
+```
+
 ## Configuration
 
 Environment variables:

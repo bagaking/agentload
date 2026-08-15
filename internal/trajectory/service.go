@@ -12,6 +12,7 @@ import (
 	"fmt"
 	bolt "go.etcd.io/bbolt"
 	"os"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -401,6 +402,12 @@ func ValidateSelector(q *snapshot.TrajectorySelector) error {
 	if len(q.Agent) > 80 || len(q.SessionID) > 256 || len(q.ActorID) > 256 || len(q.Tool) > 256 || len(q.Kind) > 80 {
 		return ErrInvalid
 	}
+	if q.Workspace != "" {
+		if len(q.Workspace) > 4096 || !filepath.IsAbs(q.Workspace) {
+			return fmt.Errorf("%w: workspace must be an absolute path", ErrInvalid)
+		}
+		q.Workspace = filepath.Clean(q.Workspace)
+	}
 	if q.Role != "" && q.Role != "user" && q.Role != "assistant" && q.Role != "tool" && q.Role != "system" && q.Role != "unknown" {
 		return ErrInvalid
 	}
@@ -443,6 +450,7 @@ func (s *Service) Query(ctx context.Context, q snapshot.TrajectorySelector) (sna
 		gap(&out.Coverage, "storage_low")
 		return out, err
 	}
+	workspaceCoverage(q, states, &cov)
 	out.Coverage = cov
 	if !s.checkpointsReady || !s.storageReady {
 		return out, nil
@@ -496,13 +504,10 @@ func (s *Service) Query(ctx context.Context, q snapshot.TrajectorySelector) (sna
 	}
 	matched := 0
 	for _, st := range states {
-		if q.Agent != "" && q.Agent != st.Agent {
+		if !sourceSelected(q, st) {
 			continue
 		}
-		if q.SessionID != "" && q.SessionID != sessionID(st) {
-			continue
-		}
-		summary := snapshot.TrajectorySession{ID: sessionID(st), NativeID: st.NativeID, Agent: st.Agent, MatchedIDs: []string{}, Tools: []string{}}
+		summary := snapshot.TrajectorySession{ID: sessionID(st), NativeID: st.NativeID, Agent: st.Agent, MatchedIDs: []string{}, WorkingDirectory: sessionWorkingDirectory(st), Tools: []string{}}
 		matchedCount := 0
 
 		tools := map[string]bool{}

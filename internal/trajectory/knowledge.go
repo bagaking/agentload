@@ -459,7 +459,7 @@ func knowledgeSelector(q snapshot.TrajectorySelector) (snapshot.TrajectorySelect
 	if q.Collection == "" {
 		q.Collection = "knowledge"
 	}
-	if q.Collection != "knowledge" || q.Kind != "" && !knowledgeKind(q.Kind) || q.State != "" && q.State != "active" && q.State != "withdrawn" || q.ContextID != "" || q.ContextScope != "" || q.RelationKind != "" || q.ActorID != "" || q.ActorKind != "" || q.Role != "" {
+	if q.Collection != "knowledge" || q.Kind != "" && !knowledgeKind(q.Kind) || q.State != "" && q.State != "active" && q.State != "withdrawn" || q.ContextID != "" || q.ContextScope != "" || q.RelationKind != "" || q.ActorID != "" || q.ActorKind != "" || q.Role != "" || q.Workspace != "" {
 		return q, ErrInvalid
 	}
 	base := q

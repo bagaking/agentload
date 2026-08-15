@@ -33,7 +33,7 @@ func attentionSelector(q snapshot.TrajectorySelector) (snapshot.TrajectorySelect
 	if q.Collection != "" && q.Collection != "attention" {
 		return q, ErrInvalid
 	}
-	if q.Text != "" || q.Skill != "" || q.Role != "" || q.ActorID != "" || q.ActorKind != "" || q.RelationKind != "" || q.EntityKind != "" || q.EntityID != "" || q.Predicate != "" || q.ContextID != "" || q.ContextScope != "" {
+	if q.Text != "" || q.Skill != "" || q.Role != "" || q.ActorID != "" || q.ActorKind != "" || q.RelationKind != "" || q.EntityKind != "" || q.EntityID != "" || q.Predicate != "" || q.ContextID != "" || q.ContextScope != "" || q.Workspace != "" {
 		return q, fmt.Errorf("%w: attention selector not available", ErrInvalid)
 	}
 	if q.Limit == 0 {

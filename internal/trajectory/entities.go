@@ -575,7 +575,7 @@ func (s *Service) QueryEntities(ctx context.Context, q snapshot.TrajectorySelect
 	if q.Limit == 0 {
 		q.Limit = 20
 	}
-	if q.Limit < 1 || q.Limit > 50 || len(q.Text) > 1024 || q.State != "" || q.ContextID != "" || q.ContextScope != "" || q.RelationKind != "" {
+	if q.Limit < 1 || q.Limit > 50 || len(q.Text) > 1024 || q.State != "" || q.ContextID != "" || q.ContextScope != "" || q.RelationKind != "" || q.Workspace != "" {
 		return out, ErrInvalid
 	}
 	if err := ValidateEntitySelector(q); err != nil {

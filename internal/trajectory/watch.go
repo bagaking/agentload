@@ -278,7 +278,7 @@ func normalizeWatchSelector(q snapshot.TrajectorySelector) (snapshot.TrajectoryS
 	if q.Collection != "sessions" && q.Collection != "events" {
 		return q, fmt.Errorf("%w: collection cannot be watched", ErrInvalid)
 	}
-	if q.RelationKind != "" || q.ContextID != "" || q.State != "" {
+	if q.RelationKind != "" || q.ContextID != "" || q.State != "" || q.Workspace != "" {
 		return q, fmt.Errorf("%w: selector cannot be watched", ErrInvalid)
 	}
 	return q, nil

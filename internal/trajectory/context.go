@@ -18,7 +18,7 @@ func contextScope(scope string) bool {
 }
 
 func contextSelector(q snapshot.TrajectorySelector) (snapshot.TrajectorySelector, error) {
-	if q.Collection != "" && q.Collection != "contexts" {
+	if q.Collection != "" && q.Collection != "contexts" || q.Workspace != "" {
 		return q, ErrInvalid
 	}
 	if q.ContextScope == "" {

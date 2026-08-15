@@ -139,9 +139,135 @@ func runTrajectoryCompactCLI(ctx context.Context, args []string, out, errOut io.
 	return 0
 }
 
+func defaultTrajectoryInstanceFile() string {
+	return filepath.Join(trajectoryRoot(envOr("AGENTLOAD_HISTORY_FILE", defaultHistoryFile())), "instance.json")
+}
+
+// cliWorkspace makes a user-supplied directory absolute against the current
+// directory. Symlinks are not resolved: recorded working directories are
+// compared as recorded.
+func cliWorkspace(dir string) (string, error) {
+	if dir == "" {
+		return "", nil
+	}
+	return filepath.Abs(dir)
+}
+
+// recall is the pre-action brief: one page of matching sessions with their
+// matched lines, plus active knowledge records for the same words.
+func runTrajectoryRecallCLI(parent context.Context, args []string, out, errOut io.Writer) int {
+	words := []string{}
+	for len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+		words, args = append(words, args[0]), args[1:]
+	}
+	fs := flag.NewFlagSet("agentload traj recall", flag.ContinueOnError)
+	fs.SetOutput(errOut)
+	instancePath := fs.String("instance-file", defaultTrajectoryInstanceFile(), "private instance receipt")
+	format := fs.String("format", "text", "text or json")
+	workspace := fs.String("workspace", "", "only sessions whose recorded working directory is this directory or inside it (. is the current directory)")
+	agent := fs.String("agent", "", "source vendor")
+	limit := fs.Int("limit", 8, "sessions and knowledge records to show (1..20)")
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
+		return 2
+	}
+	text := strings.Join(append(words, fs.Args()...), " ")
+	if strings.TrimSpace(text) == "" || *limit < 1 || *limit > 20 || (*format != "text" && *format != "json") {
+		fmt.Fprintln(errOut, "recall needs WORDS; --limit is 1..20 and --format is text or json")
+		return 2
+	}
+	ws, err := cliWorkspace(*workspace)
+	if err != nil {
+		fmt.Fprintln(errOut, "cannot resolve workspace:", err)
+		return 2
+	}
+	instance, err := readTrajectoryInstance(*instancePath)
+	if err != nil {
+		fmt.Fprintln(errOut, err)
+		return 1
+	}
+	var raw struct {
+		Sessions  json.RawMessage `json:"sessions"`
+		Knowledge json.RawMessage `json:"knowledge"`
+	}
+	steps := []struct {
+		into *json.RawMessage
+		q    snapshot.TrajectorySelector
+	}{
+		{&raw.Sessions, snapshot.TrajectorySelector{Collection: "sessions", Text: text, Agent: *agent, Workspace: ws, Limit: *limit}},
+		{&raw.Knowledge, snapshot.TrajectorySelector{Collection: "knowledge", Text: text, Agent: *agent, State: "active", Limit: *limit}},
+	}
+	for _, step := range steps {
+		ctx, cancel := context.WithTimeout(parent, 7*time.Second)
+		*step.into, err = trajectoryRPC(ctx, instance, "traj.query", step.q)
+		cancel()
+		if err != nil {
+			fmt.Fprintln(errOut, err)
+			return 1
+		}
+	}
+	if *format == "json" {
+		data, _ := json.Marshal(raw)
+		fmt.Fprintln(out, string(data))
+		return 0
+	}
+	var sessions, knowledge snapshot.TrajectoryQueryResult
+	if json.Unmarshal(raw.Sessions, &sessions) != nil || json.Unmarshal(raw.Knowledge, &knowledge) != nil {
+		fmt.Fprintln(errOut, "invalid query result")
+		return 1
+	}
+	scope := "all indexed history"
+	if ws != "" {
+		scope = "sessions recorded in " + ws
+	}
+	fmt.Fprintf(out, "recall %q in %s\n\nsessions\n", text, scope)
+	for _, session := range sessions.Sessions {
+		printTrajectorySession(out, session)
+	}
+	switch {
+	case len(sessions.Sessions) == 0 && !sessions.Coverage.Complete:
+		fmt.Fprintln(out, "  none found yet; history is not fully covered, so this does not show it was never done")
+	case len(sessions.Sessions) == 0:
+		fmt.Fprintln(out, "  none in the indexed history")
+	case sessions.Next != "":
+		fmt.Fprintf(out, "  more: agentload traj query sessions --text %q --cursor %s\n", text, sessions.Next)
+	}
+	printTrajectoryCoverage(out, sessions.Coverage)
+	fmt.Fprintln(out, "\nknowledge (active records; verification and counterexample are separate claims)")
+	for _, k := range knowledge.Knowledge {
+		fmt.Fprintf(out, "%s\t%s\torigin=%s\tevidence=%s\tscope=%s\n  %s\n", k.ID, k.Kind, k.Origin, k.EvidenceState, k.ScopeStatus, strings.Join(strings.Fields(k.Text), " "))
+	}
+	if len(knowledge.Knowledge) == 0 {
+		fmt.Fprintln(out, "  none")
+	}
+	printTrajectoryCoverage(out, knowledge.Coverage)
+	if len(sessions.Sessions) > 0 && len(sessions.Sessions[0].MatchedIDs) > 0 {
+		fmt.Fprintln(out, "\nread the evidence: agentload traj get", sessions.Sessions[0].MatchedIDs[0], "--around 3")
+	}
+	return 0
+}
+
+func printTrajectorySession(out io.Writer, s snapshot.TrajectorySession) {
+	fmt.Fprintf(out, "%s\t%s\t%s\n", s.ID, s.Agent, s.Title)
+	if s.WorkingDirectory != "" {
+		fmt.Fprintln(out, "  cwd:", s.WorkingDirectory)
+	}
+	if s.LastEvent != nil {
+		fmt.Fprintln(out, "  last event:", s.LastEvent.Local().Format("2006-01-02 15:04"))
+	}
+	if s.MatchedPreview != "" {
+		fmt.Fprintln(out, "  match:", s.MatchedPreview)
+	}
+	if len(s.MatchedIDs) > 0 {
+		fmt.Fprintln(out, "  first match:", s.MatchedIDs[0])
+	}
+}
+
 func runTrajectoryCLIContext(parent context.Context, args []string, out, errOut io.Writer) int {
 	usage := func() {
-		fmt.Fprintln(out, "agentload traj query [sessions|events|entities|actors|relations|contexts|knowledge|attention] [--text WORDS] [--tool NAME] [--count] [--format json]\nagentload traj get ID [--view slice] [--around 3] [--raw] [--format json]\nagentload traj watch [sessions|events] [--cursor CURSOR] [--once] [--format ndjson]\nagentload traj annotate --file REQUEST.json [--format json]\nagentload traj access [on|off]\nagentload traj compact [--history-file PATH] (offline; NDJSON progress)\nContent commands use the running local app; --instance-file selects its private receipt.")
+		fmt.Fprintln(out, "agentload traj recall WORDS [--workspace DIR] [--agent NAME] [--format json]\nagentload traj query [sessions|events|entities|actors|relations|contexts|knowledge|attention] [--text WORDS] [--tool NAME] [--workspace DIR] [--count] [--format json]\nagentload traj get ID [--view slice] [--around 3] [--raw] [--format json]\nagentload traj watch [sessions|events] [--cursor CURSOR] [--once] [--format ndjson]\nagentload traj annotate --file REQUEST.json [--format json]\nagentload traj access [on|off]\nagentload traj compact [--history-file PATH] (offline; NDJSON progress)\nagentload --skill [--dir DIR] prints or installs the agent skill for this workflow.\nContent commands use the running local app; --instance-file selects its private receipt.")
 	}
 	if len(args) == 0 || args[0] == "--help" || args[0] == "help" {
 		usage()
@@ -149,6 +275,9 @@ func runTrajectoryCLIContext(parent context.Context, args []string, out, errOut 
 	}
 	if args[0] == "compact" {
 		return runTrajectoryCompactCLI(parent, args[1:], out, errOut)
+	}
+	if args[0] == "recall" {
+		return runTrajectoryRecallCLI(parent, args[1:], out, errOut)
 	}
 	command := args[0]
 	args = args[1:]
@@ -173,7 +302,7 @@ func runTrajectoryCLIContext(parent context.Context, args []string, out, errOut 
 	}
 	fs := flag.NewFlagSet("agentload traj "+command, flag.ContinueOnError)
 	fs.SetOutput(errOut)
-	instancePath := fs.String("instance-file", filepath.Join(trajectoryRoot(envOr("AGENTLOAD_HISTORY_FILE", defaultHistoryFile())), "instance.json"), "private instance receipt")
+	instancePath := fs.String("instance-file", defaultTrajectoryInstanceFile(), "private instance receipt")
 	format := fs.String("format", "text", "text or json")
 	annotationFile := new(string)
 	if command == "annotate" {
@@ -199,8 +328,10 @@ func runTrajectoryCLIContext(parent context.Context, args []string, out, errOut 
 		fs.IntVar(&q.Limit, "limit", 20, "maximum results (1..50)")
 		fs.StringVar(&q.Cursor, "cursor", "", "query continuation")
 	}
+	workspace := new(string)
 	if command == "query" {
 		fs.BoolVar(&q.Count, "count", false, "compute exact total for sessions/events (up to 60 seconds)")
+		fs.StringVar(workspace, "workspace", "", "sessions/events whose recorded working directory is this directory or inside it")
 	}
 	once, timeoutMS := new(bool), new(int)
 	if command == "watch" {
@@ -250,6 +381,11 @@ func runTrajectoryCLIContext(parent context.Context, args []string, out, errOut 
 	}
 	if fs.NArg() != 0 || (*format != "text" && *format != "json" && !(*format == "ndjson" && command == "watch")) {
 		fmt.Fprintln(errOut, "invalid arguments or format")
+		return 2
+	}
+	var err error
+	if q.Workspace, err = cliWorkspace(*workspace); err != nil {
+		fmt.Fprintln(errOut, "cannot resolve workspace:", err)
 		return 2
 	}
 	instance, err := readTrajectoryInstance(*instancePath)
@@ -410,7 +546,7 @@ func runTrajectoryCLIContext(parent context.Context, args []string, out, errOut 
 		var r snapshot.TrajectoryQueryResult
 		_ = json.Unmarshal(result, &r)
 		for _, session := range r.Sessions {
-			fmt.Fprintf(out, "%s\t%s\t%s\n", session.ID, session.Agent, session.Title)
+			printTrajectorySession(out, session)
 		}
 		for _, e := range r.Events {
 			fmt.Fprintf(out, "%s\t%s\t%s\n", e.ID, e.Kind, e.Text)

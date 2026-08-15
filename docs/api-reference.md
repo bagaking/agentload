@@ -325,13 +325,22 @@ explicit count must be sent as a single request. Watch waits are at most 5s.
 
 | Collection | Selection semantics | Payload |
 | --- | --- | --- |
-| `sessions` / `events` | `text`, `tool`, `skill`, `kind`, `role`, `agent`, `session_id`, `actor_id/kind`, `entity_kind/id`, `predicate`; optional actual-input `context_id` | Sessions or normalized events |
+| `sessions` / `events` | `text`, `tool`, `skill`, `kind`, `role`, `agent`, `session_id`, `workspace`, `actor_id/kind`, `entity_kind/id`, `predicate`; optional actual-input `context_id` | Sessions or normalized events |
 | `actors` | Event/source selectors, observed `actor_id/kind` | Source-backed sender/recipient observations, not a participant count |
 | `relations` | Event/source selectors, `relation_kind` | Native relation nodes/edges and target-resolution status |
 | `contexts` | Source/event selectors, `context_scope: archive/actual_input/workspace/query_window`, optional `context_id` | Context revisions with scope, membership, coverage and transformations |
 | `entities` | Text/source/actor/event selectors, `skill`, `entity_kind/id`, `predicate` | Scoped entity descriptors and bounded example occurrences |
 | `knowledge` | `text`, `tool`, `skill`, `agent`, `session_id`, `kind`, `state`, entity selectors | Source-bound observations/candidates/verification/counterexamples |
 | `attention` | `agent`, `session_id`, `tool`, intervention `kind/state` | Independent observed progress, intervention evidence and coverage |
+
+`workspace` is an absolute directory. It selects sessions whose latest recorded
+working directory in the indexed prefix is that directory or inside it; a
+sibling sharing a name prefix does not match, and symlinks are not resolved.
+Sessions return that directory as `working_directory`; absence means none was
+recorded. With `workspace`, eligible sessions that recorded no directory add
+the `workspace_unrecorded` coverage gap instead of being silently excluded.
+Other collections and `traj.watch` reject `workspace`, and workspace queries
+return no `watch_cursor`.
 
 `text` is a case-insensitive intersection of query words. `tool` selects native
 recorded tool names; `skill` and entity predicates select indexed occurrences.
@@ -517,7 +526,9 @@ text or JSON; watch also supports NDJSON. Unreachable instances are errors.
 
 ```bash
 agentload traj access on
+agentload traj recall Proxy --workspace .
 agentload traj query sessions --text Proxy --format json
+agentload traj query sessions --text Proxy --workspace . --format json
 agentload traj query events --tool exec_command --format json
 agentload traj query entities --skill proxy-debugger --predicate mention --format json
 agentload traj query knowledge --kind candidate --state active --format json
@@ -536,6 +547,23 @@ ID/cursor placeholders are returned values. An annotation request file, for
 example, is `{ "operation": "create", "kind": "observation", "source_ids":
 ["EVENT_ID"], "text": "Observed result, with stated limits." }`. Use `--file -`
 for bounded stdin JSON. The CLI does not execute source commands or references.
+
+`query --workspace DIR` resolves a relative directory against the current
+directory and sends the absolute path as the `workspace` selector. Text output
+for sessions adds the recorded `cwd`, last event time, matched line and first
+matched event ID under each session row.
+
+`agentload traj recall WORDS [--workspace DIR] [--agent NAME] [--limit 8]` is
+the pre-action brief. It issues two ordinary `traj.query` calls: one sessions
+page for the words (scoped by `--workspace` when given), then active
+`knowledge` records for the same words. Knowledge is not workspace-scoped.
+`--format json` returns `{"sessions": <query result>, "knowledge": <query
+result>}` unchanged. With no session matches, text output says "none found
+yet" when coverage is incomplete and never claims the work was not done.
+
+`agentload --skill` prints the embedded agent skill (`SKILL.md`) for the
+recall → get → act → annotate loop; `agentload --skill --dir DIR` writes it
+atomically to `DIR/agentload/SKILL.md` and prints that path.
 
 ### Offline index maintenance
 

@@ -278,7 +278,7 @@ func (f *sourceStore) query(ctx context.Context, q snapshot.TrajectorySelector, 
 		if err = ctx.Err(); err != nil {
 			return out, err
 		}
-		if q.Agent != "" && q.Agent != st.Agent || q.SessionID != "" && q.SessionID != sessionID(st) {
+		if !sourceSelected(q, st) {
 			continue
 		}
 		mergeCoverage(&out.Coverage, st.checkpoint.Coverage)
@@ -332,7 +332,7 @@ func (f *sourceStore) query(ctx context.Context, q snapshot.TrajectorySelector, 
 func (f *sourceStore) visitSessionWitnesses(ctx context.Context, q snapshot.TrajectorySelector, states []*sourceState, readiness map[string]sourceReadiness, visit func(*sourceState, snapshot.TrajectorySession) error) error {
 	eligible := make([]*sourceState, 0, len(states))
 	for _, st := range states {
-		if (q.Agent == "" || q.Agent == st.Agent) && (q.SessionID == "" || q.SessionID == sessionID(st)) {
+		if sourceSelected(q, st) {
 			eligible = append(eligible, st)
 		}
 	}
