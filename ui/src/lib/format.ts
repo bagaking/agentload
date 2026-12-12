@@ -35,8 +35,16 @@ export function formatCompactCPU(value?: number): string {
 }
 
 export function formatMemory(bytes?: number, t?: Translate): string {
-  if (typeof bytes !== "number" || !Number.isFinite(bytes) || bytes <= 0) return t ? t("unavailable") : "n/a";
-  const units = ["B", "KB", "MB", "GB", "TB"];
+  return memoryLabel(bytes, t, false);
+}
+
+export function formatCompactMemory(bytes?: number): string {
+  return memoryLabel(bytes, undefined, true);
+}
+
+function memoryLabel(bytes: number | undefined, t: Translate | undefined, compact: boolean): string {
+  if (typeof bytes !== "number" || !Number.isFinite(bytes) || bytes <= 0) return t ? t("unavailable") : "—";
+  const units = compact ? ["B", "K", "M", "G", "T"] : ["B", "KB", "MB", "GB", "TB"];
   let value = bytes;
   let unit = 0;
   while (value >= 1024 && unit < units.length - 1) {
@@ -44,12 +52,12 @@ export function formatMemory(bytes?: number, t?: Translate): string {
     unit++;
   }
   const digits = value >= 100 || unit === 0 ? 0 : value >= 10 ? 1 : 2;
-  return `${value.toFixed(digits)} ${units[unit]}`;
+  return `${value.toFixed(digits)}${compact ? "" : " "}${units[unit]}`;
 }
 
 export function formatBytesPerSecond(bytes?: number, t?: Translate): string {
   if (typeof bytes !== "number" || !Number.isFinite(bytes) || bytes <= 0) return "0 B/s";
-  return `${formatMemory(bytes, t ?? ((key: string) => key))}/s`;
+  return `${formatMemory(bytes, t)}/s`;
 }
 
 export function formatPacketRate(value?: number, t?: Translate): string {
@@ -104,17 +112,22 @@ export function formatCopy(template: string, values: Record<string, string | num
   return Object.entries(values).reduce((text, [key, value]) => text.split(`{${key}}`).join(String(value)), template);
 }
 
+export function tokenUsageParts(usage: TokenUsage | undefined, t: Translate): Array<{ label: string; value: string }> {
+  if (!usage) return [];
+  const parts: Array<{ label: string; value: string }> = [];
+  function add(key: string, count?: number) {
+    if (count !== undefined && count > 0) parts.push({ label: t(key), value: formatTokenCount(count) });
+  }
+  add("tokenTotal", tokenUsageTotal(usage));
+  add("tokenInput", usage.input_tokens);
+  add("tokenOutput", usage.output_tokens);
+  add("tokenCache", (usage.cache_creation_input_tokens ?? 0) + (usage.cache_read_input_tokens ?? 0));
+  add("tokenReasoning", usage.reasoning_output_tokens);
+  return parts;
+}
+
 export function formatTokenUsageSummary(usage: TokenUsage | undefined, t: Translate): string {
-  if (!usage || !tokenUsageHasValue(usage)) return t("unavailable");
-  const parts: string[] = [];
-  const total = usage.total_tokens ?? tokenUsageDerivedTotal(usage);
-  if (total > 0) parts.push(`${formatTokenCount(total)} ${t("tokenTotal")}`);
-  if ((usage.input_tokens ?? 0) > 0) parts.push(`${formatTokenCount(usage.input_tokens)} ${t("tokenInput")}`);
-  if ((usage.output_tokens ?? 0) > 0) parts.push(`${formatTokenCount(usage.output_tokens)} ${t("tokenOutput")}`);
-  const cache = (usage.cache_creation_input_tokens ?? 0) + (usage.cache_read_input_tokens ?? 0);
-  if (cache > 0) parts.push(`${formatTokenCount(cache)} ${t("tokenCache")}`);
-  if ((usage.reasoning_output_tokens ?? 0) > 0) parts.push(`${formatTokenCount(usage.reasoning_output_tokens)} ${t("tokenReasoning")}`);
-  return parts.join(" · ") || t("unavailable");
+  return tokenUsageParts(usage, t).map(({ value, label }) => `${value} ${label}`).join(" · ") || t("unavailable");
 }
 
 export function formatTokenCount(value?: number): string {
@@ -125,8 +138,12 @@ export function formatTokenCount(value?: number): string {
   }).format(value);
 }
 
-export function formatTokenRate(value?: number | null): string {
+export function formatTokenRate(value?: number | null, coverage?: "partial"): string {
   if (typeof value !== "number" || !Number.isFinite(value) || value < 0) return "—";
+  return (coverage === "partial" ? "≥" : "") + tokenRateDigits(value);
+}
+
+function tokenRateDigits(value: number): string {
   if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(value >= 10_000_000 ? 0 : 1)}M`;
   if (value >= 1_000) return `${(value / 1_000).toFixed(value >= 10_000 ? 0 : 1)}K`;
   if (value >= 100) return value.toFixed(0);
@@ -134,12 +151,18 @@ export function formatTokenRate(value?: number | null): string {
   return value.toFixed(value === 0 ? 0 : 2);
 }
 
-export function tokenUsageDerivedTotal(usage: TokenUsage): number {
-  return (usage.input_tokens ?? 0) + (usage.output_tokens ?? 0) + (usage.cache_creation_input_tokens ?? 0) + (usage.cache_read_input_tokens ?? 0);
+// Mirrors snapshot.TokenUsage.Add. Reasoning is a breakdown of output.
+// A reasoning-only observation cannot establish the session total.
+export function tokenUsageTotal(usage?: TokenUsage): number | undefined {
+  if (!usage) return undefined;
+  if (usage.total_tokens !== undefined && usage.total_tokens > 0) return usage.total_tokens;
+  const derived = (usage.input_tokens ?? 0) + (usage.output_tokens ?? 0)
+    + (usage.cache_creation_input_tokens ?? 0) + (usage.cache_read_input_tokens ?? 0);
+  return derived > 0 ? derived : undefined;
 }
 
 export function tokenUsageHasValue(usage: TokenUsage): boolean {
-  return tokenUsageDerivedTotal(usage) > 0 || (usage.total_tokens ?? 0) > 0 || (usage.reasoning_output_tokens ?? 0) > 0;
+  return tokenUsageTotal(usage) !== undefined || (usage.reasoning_output_tokens ?? 0) > 0;
 }
 
 export function shortID(value?: string): string {

@@ -1,22 +1,18 @@
-import React, { useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import {
   Activity,
   AlertTriangle,
   Box,
   ChevronRight,
-  Clock,
   Code2,
   Cpu,
   Database,
   Download,
-  EyeOff,
   FileText,
   Folder,
-  HelpCircle,
   Link2,
   MessageSquare,
   Radar,
-  Search,
   ShieldCheck,
   Sparkles,
   Target,
@@ -25,7 +21,7 @@ import {
 import { type Translate } from "../lib/format";
 import type { Snapshot } from "../types/snapshot";
 import { SelfResources } from "./SelfResources";
-import { buildDiagnosticViewModel, diagnosticOmittedFieldLabel, type ChainNode, type DiagnosticTone, type EvolutionRow, type EvidenceMetric, type LossLedgerRow, type PriorityRow, type SituationMapCard } from "./diagnosticModel";
+import { buildDiagnosticViewModel, diagnosticOmittedFieldLabel, type ChainNode, type DiagnosticTone, type EvolutionRow, type LossLedgerRow, type PriorityRow, type SituationMapCard } from "./diagnosticModel";
 
 type ExportState = "idle" | "working" | "done" | "failed";
 
@@ -263,24 +259,6 @@ function LossLedgerRowView({ row }: { row: LossLedgerRow }) {
   );
 }
 
-function EvidenceMetricCell({ metric }: { metric: EvidenceMetric }) {
-  // A null percent means the value has no denominator (a duration, a count).
-  // Drawing the bar anyway would show a ratio nobody measured, so the bar is
-  // omitted entirely rather than pinned at the CSS minimum width.
-  const hasShare = metric.percent !== null;
-  return (
-    <article
-      className={`diagnostic-evidence-cell tone-${metric.tone}${hasShare ? "" : " is-unscaled"}`}
-      style={hasShare ? ({ "--metric-pct": `${metric.percent}%` } as React.CSSProperties) : undefined}
-    >
-      <span className="diagnostic-evidence-label">{evidenceMetricIcon(metric.key)}<b>{metric.label}</b></span>
-      <strong>{metric.value}</strong>
-      {hasShare ? <i aria-hidden="true"><em /></i> : <i aria-hidden="true" className="is-empty" />}
-      <small>{metric.detail}</small>
-    </article>
-  );
-}
-
 function PrioritySignalRow({ row }: { row: PriorityRow }) {
   return (
     <article className={`diagnostic-priority-row tone-${row.tone}`}>
@@ -344,15 +322,6 @@ function StatusLegend({ t }: { t: Translate }) {
       <i className="tone-muted" />{t("notConfigured")}
     </span>
   );
-}
-
-function evidenceMetricIcon(key: EvidenceMetric["key"]) {
-  if (key === "session_evidence") return <Database size={14} />;
-  if (key === "pid_link") return <Link2 size={14} />;
-  if (key === "low_confidence") return <HelpCircle size={14} />;
-  if (key === "walk_cost") return <Clock size={14} />;
-  if (key === "walk_scope") return <Search size={14} />;
-  return <EyeOff size={14} />;
 }
 
 function chainNodeIcon(key: ChainNode["key"]) {

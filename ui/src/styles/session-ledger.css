@@ -1,0 +1,474 @@
+body[data-view="popover"] .popover-project-table .project-tree-row.expanded {
+  --expanded-tree-inset: 18px;
+}
+
+body[data-view="popover"] .popover-project-table .project-tree-row.expanded .session-tree {
+  padding: 1px 4px 5px var(--expanded-tree-inset);
+}
+
+body[data-view="popover"] .popover-project-table .project-tree-row.expanded .session-tool-block {
+  display: grid;
+  gap: 1px;
+  padding: 2px 0;
+}
+
+body[data-view="popover"] .popover-project-table .project-tree-row.expanded .session-tool-head {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  min-height: 21px;
+  color: var(--fg-muted);
+  font-size: 10.5px;
+  padding: 1px 2px 1px 0;
+}
+
+body[data-view="popover"] .popover-project-table .project-tree-row.expanded .session-tool-head span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+body[data-view="popover"] .popover-project-table .project-tree-row.expanded .session-branch {
+  padding-left: 8px;
+}
+
+body[data-view="popover"] .popover-project-table .project-tree-row.expanded .session-branch::before {
+  top: 5px;
+  bottom: 4px;
+  opacity: .58;
+}
+
+body[data-view="popover"] .popover-project-table .project-tree-row.expanded .session-group-head {
+  min-height: 14px;
+  padding: 0;
+  font-size: 10px;
+}
+
+body[data-view="popover"] .popover-project-table .project-tree-row.expanded .session-line {
+  align-items: center;
+  min-height: 26px;
+  gap: 4px;
+  padding: 1px 2px 1px 7px;
+}
+
+body[data-view="popover"] .popover-project-table .project-tree-row.expanded .session-line::before {
+  width: 6px;
+  opacity: .78;
+}
+
+body[data-view="popover"] .popover-project-table .project-tree-row.expanded .session-title {
+  gap: 4px;
+}
+
+body[data-view="popover"] .popover-project-table .project-tree-row.expanded .session-id-control {
+  flex-basis: 18ch;
+  max-width: min(18ch, 100%);
+  height: 15px;
+}
+
+body[data-view="popover"] .popover-project-table .project-tree-row.expanded .session-id-button strong {
+  font-size: 10px;
+  line-height: 1;
+}
+
+body[data-view="popover"] .popover-project-table .project-tree-row.expanded .session-meta-button {
+  flex: 0 0 auto;
+  max-width: 38px;
+}
+
+body[data-view="popover"] .popover-project-table .project-tree-row.expanded .session-meta-button small {
+  color: var(--fg-muted);
+  font-size: 10px;
+}
+
+body[data-view="popover"] .popover-project-table .session-row-metrics {
+  display: grid;
+  grid-template-columns: 3.8ch 3.2ch minmax(0, 1fr);
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  color: var(--fg-muted);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  line-height: 1;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1;
+}
+
+body[data-view="popover"] .popover-project-table .session-row-metrics em {
+  min-width: 0;
+  overflow: hidden;
+  color: inherit;
+  font-style: normal;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+body[data-view="popover"] .popover-project-table .session-row-metrics .has-token {
+  color: color-mix(in srgb, var(--ok) 76%, var(--fg));
+}
+
+body[data-view="popover"] .popover-project-table .project-tree-row.expanded .session-evidence-strip {
+  display: none;
+}
+
+body[data-view="popover"] .popover-project-table .project-tree-row.expanded .session-tree-more {
+  margin: 2px 0 0 8px;
+  min-height: 18px;
+  padding: 2px 6px;
+  font-size: 10px;
+}
+
+@media (max-width: 430px) {
+  body[data-view="popover"] .popover-project-table .session-row-metrics {
+    grid-template-columns: 3.5ch 2.8ch minmax(0, 1fr);
+    gap: 3px;
+    font-size: 10px;
+  }
+}
+
+/* Popover ledger containment: expanded trees must never widen the project list. */
+
+body[data-view="popover"] .popover-project-table .project-tree-row,
+body[data-view="popover"] .popover-project-table .project-tree-head,
+body[data-view="popover"] .popover-project-table .project-evidence-strip,
+body[data-view="popover"] .popover-project-table .session-tree,
+body[data-view="popover"] .popover-project-table .session-tool-block,
+body[data-view="popover"] .popover-project-table .session-branch,
+body[data-view="popover"] .popover-project-table .session-tool-head,
+body[data-view="popover"] .popover-project-table .session-group-head,
+body[data-view="popover"] .popover-project-table .session-line,
+body[data-view="popover"] .popover-project-table .session-row-metrics {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+}
+
+body[data-view="popover"] .popover-project-table .project-tree-list,
+body[data-view="popover"] .popover-project-table .session-tree,
+body[data-view="popover"] .popover-project-table .session-tool-block,
+body[data-view="popover"] .popover-project-table .session-branch {
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: stretch;
+  min-width: 0;
+  overflow-x: clip;
+}
+
+body[data-view="popover"] .popover-project-table .project-tree-row,
+body[data-view="popover"] .popover-project-table .session-tool-block,
+body[data-view="popover"] .popover-project-table .session-branch,
+body[data-view="popover"] .popover-project-table .session-tool-head,
+body[data-view="popover"] .popover-project-table .session-group-head,
+body[data-view="popover"] .popover-project-table .session-line {
+  justify-self: stretch;
+}
+
+body[data-view="popover"] .popover-project-table .project-tree-head {
+  grid-template-columns: 14px 13px minmax(0, 1fr) 32px minmax(176px, min(238px, 50%));
+}
+
+body[data-view="popover"] .popover-project-table .project-tree-row.expanded .session-line {
+  grid-template-columns: 13px 29px minmax(0, 1fr) minmax(76px, 96px);
+}
+
+body[data-view="popover"] .popover-project-table .project-tree-row.expanded .session-line.is-child {
+  width: calc(100% - 7px);
+  max-width: calc(100% - 7px);
+}
+
+@media (max-width: 430px) {
+  body[data-view="popover"] .popover-project-table .project-tree-head {
+    grid-template-columns: 12px 16px minmax(0, 1fr) 22px minmax(176px, 54%);
+  }
+
+  body[data-view="popover"] .popover-project-table .project-tree-row.expanded .session-line {
+    grid-template-columns: 12px 27px minmax(0, 1fr) minmax(92px, 110px);
+  }
+}
+
+/* Human-review cues: blue means main conversation idle/waiting, not active work. */
+
+@keyframes status-frame-cycle {
+  0%, 5% {
+    opacity: 0;
+    transform: translateY(7px);
+  }
+  8%, 31% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+  34%, 100% {
+    opacity: 0;
+    transform: translateY(-7px);
+  }
+}
+
+body[data-view="popover"] .popover-project-table .project-tree-row.has-attention:not(.has-active)::after {
+  --project-row-tint: var(--accent);
+  --project-row-tint-alpha: 4.1%;
+}
+
+body[data-view="popover"] .popover-project-table .project-review-chip {
+  display: inline-flex;
+  align-items: center;
+
+  flex: none;
+  min-width: 0;
+
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-style: normal;
+  font-weight: 790;
+  line-height: 1;
+}
+
+body[data-view="popover"] .popover-project-table .project-review-chip b {
+  width: 5px;
+  height: 5px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 13%, transparent);
+}
+
+body[data-view="popover"] .popover-project-table .session-line.needs-review::after {
+  position: absolute;
+
+  top: 50%;
+  z-index: 1;
+
+  transform: translateY(-50%);
+}
+
+body[data-view="popover"] .popover-instrument::before,
+body[data-view="popover"] .popover-instrument.is-active::before {
+  content: none;
+  animation: none;
+}
+
+body[data-view="popover"] .popover-project-table .project-tree-list {
+  gap: 3px;
+}
+
+body[data-view="popover"] .popover-project-table .project-tree-row {
+  min-height: 34px;
+  border-radius: 6px;
+}
+
+body[data-view="popover"] .popover-project-table .project-tree-head {
+  min-height: 18px;
+  padding-top: 0;
+  padding-bottom: 0;
+}
+
+body[data-view="popover"] .popover-project-table .project-review-chip {
+  gap: 2px;
+  margin-left: 4px;
+  padding: 1px 3px;
+  border-radius: 4px;
+  color: color-mix(in srgb, var(--accent-hi) 72%, var(--console-text-soft));
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+}
+
+body[data-view="popover"] .popover-project-table .project-review-chip svg {
+  flex: none;
+}
+
+body[data-view="popover"] .popover-project-table .project-review-chip b {
+  display: none;
+}
+
+body[data-view="popover"] .popover-project-table .session-line.needs-review::after {
+  content: "";
+  left: 2px;
+  width: 2px;
+  height: 14px;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--accent) 62%, var(--console-line));
+  box-shadow: none;
+}
+
+body[data-view="popover"] .popover-project-table .session-line.needs-review .role-glyph {
+  color: color-mix(in srgb, var(--accent-hi) 72%, var(--fg));
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+}
+
+body[data-view="popover"] .popover-current-surface::before,
+body[data-view="popover"] .popover-current-surface::after,
+:root[data-theme="light"] body[data-view="popover"] .popover-current-surface::before,
+:root[data-theme="light"] body[data-view="popover"] .popover-current-surface::after {
+  content: none;
+  background: none;
+}
+
+/* Keep compact runtime metrics as one flat observation readout. */
+
+body[data-view="popover"] .popover-instrument,
+body[data-view="popover"] .popover-instrument.is-active {
+  background: var(--console-material);
+}
+
+body[data-view="popover"] .instrument-readout {
+  display: grid;
+  gap: 0;
+  min-width: 0;
+  margin: 0;
+  background: transparent;
+}
+
+body[data-view="popover"] .instrument-readout-row {
+  display: grid;
+  grid-template-columns: minmax(92px, .66fr) minmax(0, 1.34fr);
+  align-items: baseline;
+  gap: 8px 12px;
+  min-width: 0;
+  min-height: 34px;
+  padding: 6px 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--console-line-soft) 72%, transparent);
+}
+
+body[data-view="popover"] .instrument-readout-row:last-child {
+  border-bottom: 0;
+}
+
+body[data-view="popover"] .instrument-readout-row dt,
+body[data-view="popover"] .instrument-readout-row dd {
+  min-width: 0;
+  margin: 0;
+}
+
+body[data-view="popover"] .instrument-readout-row dt {
+  color: var(--console-text-soft);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 760;
+  line-height: 1.15;
+  text-transform: uppercase;
+}
+
+body[data-view="popover"] .instrument-readout-row dt .term-label {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+body[data-view="popover"] .instrument-readout-row dd {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  align-items: baseline;
+  gap: 8px;
+}
+
+body[data-view="popover"] .instrument-readout-row dd strong {
+  min-width: 0;
+  color: var(--fg);
+  font-family: var(--font-mono);
+  font-size: 17px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 820;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+body[data-view="popover"] .instrument-readout-row dd em {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--console-text-soft);
+  font-size: 10px;
+  font-style: normal;
+  line-height: 1.25;
+}
+
+body[data-view="popover"] .instrument-readout-row.mapping dd strong { color: var(--run); }
+
+/* One planar strip: no frame around the strip or its chips. Review cues are
+   blue and active work green, so the two states never read alike. */
+
+@media (max-width: 430px) {
+  body[data-view="popover"] .instrument-readout-row {
+    grid-template-columns: minmax(76px, .58fr) minmax(0, 1.42fr);
+    gap: 6px 8px;
+    min-height: 32px;
+    padding: 5px 0;
+  }
+
+  body[data-view="popover"] .instrument-readout-row dd {
+    gap: 6px;
+  }
+
+  body[data-view="popover"] .instrument-readout-row dd strong {
+    font-size: 15px;
+  }
+
+  body[data-view="popover"] .instrument-readout-row dd em {
+    font-size: 10px;
+  }
+}
+
+/* The compact grid aligns comparisons across projects. Subtotals stay
+   associated with their corresponding time scope. */
+.project-compact-metrics {
+  display: grid;
+  grid-column: 5;
+  grid-row: 1;
+  grid-template-columns: 1fr 1fr 28px minmax(78px, 1.75fr);
+  align-items: center;
+  min-width: 0;
+  gap: 4px;
+  padding-block: 3px;
+  font-variant-numeric: tabular-nums;
+}
+
+.project-compact-metrics > span {
+  display: grid;
+  min-width: 0;
+  justify-items: end;
+  gap: 1px;
+  line-height: 1.15;
+  color: var(--fg-muted);
+  font-size: 10px;
+}
+
+.project-compact-metrics strong {
+  color: var(--fg);
+  font: 700 14px/1.15 var(--font-mono);
+}
+
+.project-compact-cluster.active:not(.is-zero) strong { color: var(--ok); }
+.project-compact-cluster.all:not(.is-zero) strong { color: var(--accent-hi); }
+.project-compact-metrics .is-zero strong { color: var(--fg-muted); }
+.project-compact-metrics :is(b, i, em) { font-weight: 500; font-style: normal; }
+.project-compact-metrics .project-compact-signals {
+  display: flex;
+  flex-direction: column;
+  padding-left: 5px;
+  border-left: 1px solid var(--border);
+}
+.project-compact-signals em { display: flex; justify-content: space-between; gap: 2px; }
+.project-compact-signals strong { font-size: 10px; font-weight: 600; }
+.project-compact-signals .throughput:not(.unavailable) strong { color: var(--ok); }
+.project-compact-signals .unavailable strong { color: var(--fg-muted); }
+.project-compact-proc { align-self: start; }
+
+body[data-view="popover"] .popover-project-table .project-select span:first-child {
+  color: var(--fg);
+  font-size: 11.5px;
+  font-weight: 700;
+}
+body[data-view="popover"] .popover-project-table .project-disclosure {
+  width: 16px;
+  height: 26px;
+}
+body[data-view="popover"] .popover-project-table .project-disclosure svg { width: 13px; height: 13px; }
+
+.project-compact-cluster em {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 2px 4px;
+  max-width: 100%;
+}

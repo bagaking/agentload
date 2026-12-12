@@ -3,7 +3,6 @@ import { Gauge, Info, Layers } from "lucide-react";
 import { clampNumber, formatAge as formatRelativeAge, formatCopy, formatPct, formatTokenRate, type Translate } from "../lib/format";
 import { trendContextSessionValue, trendMappedProcessCount, trendMappingCoverageValue, trendOutputThroughputActiveSessions, trendOutputThroughputProjects, trendOutputThroughputState, trendOutputThroughputValue, trendOutputThroughputWindowSeconds, trendPrimaryValue, trendUnmappedProcessCount } from "../lib/metricSemantics";
 import {
-  TREND_RANGES,
   type ProjectHeatmapItem,
   type ProjectHeatmapSet,
   type ProjectHeatmapWindow,
@@ -56,6 +55,7 @@ type TrendLaneSummary = {
   points: TrendPoint[];
   data: TrendSignalDatum[];
   selected?: TrendSignalDatum;
+  pinnedAt?: string;
   throughputSeries?: ThroughputTrendSeries;
 };
 
@@ -90,7 +90,6 @@ type TrendSignalDatum = {
 export function TrendSuite({
   t,
   snapshot,
-  liveReadout,
   compact = false,
   lane = "throughput",
   range,
@@ -100,7 +99,6 @@ export function TrendSuite({
 }: {
   t: Translate;
   snapshot: TrendSnapshot;
-  liveReadout?: React.ReactNode;
   compact?: boolean;
   lane?: "throughput" | "activity";
   range: TrendRange;
@@ -123,7 +121,7 @@ export function TrendSuite({
     const map = new Map<string, { worktrees?: string[]; branches?: string[] }>();
     (snapshot.project_focus ?? []).forEach((p) => {
       if (p.project) {
-        map.set(p.project.toLowerCase(), {
+        map.set(p.project, {
           worktrees: (p.worktrees ?? []).map((w) => w.name).filter((name): name is string => !!name),
           branches: p.branches,
         });
@@ -155,6 +153,14 @@ export function TrendSuite({
   const laneHasData = compact
     ? Boolean(currentLane === "throughput" ? throughputSummary : historySummary || runtimeSummary)
     : laneSummaries.length > 0;
+  // The popover keeps the history span right under the chart's time axis,
+  // the thing it changes.
+  const compactRangeRow = compact && activeRanges.length ? (
+    <div className="trend-range-row">
+      <span>{t("throughputHistorySpan")}</span>
+      <TrendRangeRail label={t("throughputHistorySpan")} range={effectiveRange} setRange={setRange} activeRanges={activeRanges} focusKey={focusKey} />
+    </div>
+  ) : null;
   return (
     <section className={`trend-suite ${compact ? "compact" : "dashboard"}`}>
       {compact ? null : (
@@ -181,14 +187,11 @@ export function TrendSuite({
                   setFocusedLane={setFocusedLane}
                   setSeriesKey={setThroughputSeriesKey}
                   setTrendSelection={setTrendSelection}
-                  liveReadout={liveReadout}
                   compact={compact}
                   projectWorktrees={projectWorktrees}
-                  range={effectiveRange}
-                  setRange={setRange}
-                  activeRanges={activeRanges}
                 />
               ) : null}
+              {currentLane === "throughput" && throughputSummary ? compactRangeRow : null}
               {currentLane === "activity" && (historySummary || runtimeSummary) ? (
                 <>
                   <ActivityProcessLane
@@ -201,6 +204,7 @@ export function TrendSuite({
                     peakToday={snapshot.historic_peaks?.today?.active_burst_concurrency}
                     setTrendSelection={setTrendSelection}
                   />
+                  {compactRangeRow}
                   <ProjectHeatmap t={t} window={projectHeatmap} projectActivity={projectActivity} compact={compact} />
                 </>
               ) : null}
@@ -218,7 +222,6 @@ export function TrendSuite({
                     setFocusedLane={setFocusedLane}
                     setSeriesKey={setThroughputSeriesKey}
                     setTrendSelection={setTrendSelection}
-                    liveReadout={liveReadout}
                     compact={compact}
                     projectWorktrees={projectWorktrees}
                   />
@@ -556,12 +559,8 @@ function ThroughputLaneView({
   setFocusedLane,
   setSeriesKey,
   setTrendSelection,
-  liveReadout,
   compact = false,
   projectWorktrees,
-  range,
-  setRange,
-  activeRanges = [],
 }: {
   t: Translate;
   summary: TrendLaneSummary;
@@ -571,27 +570,23 @@ function ThroughputLaneView({
   setFocusedLane: (lane: TrendLane) => void;
   setSeriesKey: (key: string) => void;
   setTrendSelection: React.Dispatch<React.SetStateAction<Record<TrendLane, string | undefined>>>;
-  liveReadout?: React.ReactNode;
   compact?: boolean;
   projectWorktrees?: Map<string, { worktrees?: string[]; branches?: string[] }>;
-  range?: TrendRange;
-  setRange?: (value: TrendRange) => void;
-  activeRanges?: readonly TrendRange[];
 }) {
-  const { title, trendWindow, points, selected } = summary;
+  const { title, trendWindow, points, pinnedAt } = summary;
   const series = summary.throughputSeries;
   const periodSummary = series?.summary;
   const windowLabel = formatThroughputWindowLabel(series?.window_seconds);
   const legacySeries = series?.kind === "legacy_rolling_rate";
   const periodMetrics = [
-    { label: "MAX", value: formatThroughputPeriodRate(periodSummary?.max) },
-    { label: "P95", value: formatThroughputPeriodRate(periodSummary?.p95) },
-    { label: "AVG", value: formatThroughputPeriodRate(periodSummary?.avg) },
-    ...(!legacySeries && !compact ? [{ label: `CUR(${windowLabel})`, value: formatThroughputPeriodRate(periodSummary?.current) }] : []),
+    { label: "MAX", value: formatTokenRate(periodSummary?.max, periodSummary?.coverage) },
+    { label: "P95", value: formatTokenRate(periodSummary?.p95, periodSummary?.coverage) },
+    { label: "AVG", value: formatTokenRate(periodSummary?.avg, periodSummary?.coverage) },
+    ...(!legacySeries && !compact ? [{ label: `CUR(${windowLabel})`, value: formatTokenRate(periodSummary?.current, periodSummary?.current_coverage) }] : []),
   ];
   const selectPoint = useCallback((at?: string) => {
     setFocusedLane("throughput");
-    if (at) setTrendSelection((current) => ({ ...current, throughput: at }));
+    setTrendSelection((current) => ({ ...current, throughput: at }));
   }, [setFocusedLane, setTrendSelection]);
 
   const windowSwitch = (
@@ -636,10 +631,6 @@ function ThroughputLaneView({
               <h2 className="throughput-heading">{title}</h2>
               {periodSummaryDl}
             </div>
-            <div className="throughput-current-readout">
-              <span className="throughput-basis-label">{t("throughputLiveBasis")}</span>
-              {liveReadout}
-            </div>
           </div>
           <div className="throughput-chart-control-row">
             <div className="chart-control-cluster window-cluster">
@@ -657,7 +648,6 @@ function ThroughputLaneView({
             {windowSwitch}
             {periodSummaryDl}
           </div>
-          <div className="throughput-current-readout">{liveReadout}</div>
         </div>
       )}
       {summary.data.length ? (
@@ -668,7 +658,7 @@ function ThroughputLaneView({
           points={points}
           from={trendWindow?.from}
           to={trendWindow?.to}
-          selectedAt={selected?.at}
+          selectedAt={pinnedAt}
           onSelect={selectPoint}
           compact={compact}
           projectWorktrees={projectWorktrees}
@@ -786,6 +776,7 @@ function trendLaneSummary(lane: TrendLane, title: string, trendWindow: TrendWind
     points,
     data,
     selected: selectedTrendDatum(data, selectedAt),
+    pinnedAt: selectedAt,
     throughputSeries,
   };
 }
@@ -900,7 +891,7 @@ function trendDetailMetrics(t: Translate, lane: TrendLane, datum: TrendSignalDat
   }
   if (lane === "throughput") {
     return [
-      { label: t("outputThroughput"), value: formatTrendTokenRate(t, trendOutputThroughputValue(point)) },
+      { label: t("outputThroughput"), value: formatTrendTokenRate(t, point) },
       { label: t("trendThroughputState"), value: formatThroughputState(t, point) },
       { label: t("trendThroughputWindow"), value: formatTrendThroughputWindow(t, point) },
       { label: t("trendReadoutContributors"), value: trendMetricValue(t, trendOutputThroughputActiveSessions(point) ?? undefined) },
@@ -924,7 +915,7 @@ function trendSelectedReadout(t: Translate, lane: TrendLane, datum: TrendSignalD
     return `${trendMetricValue(t, datum.value)} / ${trendMetricValue(t, trendContextSessionValue(point) ?? undefined)}`;
   }
   if (lane === "throughput") {
-    return `${formatTrendTokenRate(t, trendOutputThroughputValue(point))} / ${trendMetricValue(t, trendOutputThroughputActiveSessions(point) ?? undefined)} ${t("trendReadoutContributors")}`;
+    return `${formatTrendTokenRate(t, point)} / ${trendMetricValue(t, trendOutputThroughputActiveSessions(point) ?? undefined)} ${t("trendReadoutContributors")}`;
   }
   return `${trendMetricValue(t, datum.value)} / ${trendMappingCoverageValue(point) !== null ? formatPct(trendMappingCoverageValue(point) ?? undefined) : t("unavailable")}`;
 }
@@ -957,12 +948,9 @@ function trendExplanationSections(t: Translate, lane: TrendLane, datum: TrendSig
   ];
 }
 
-function formatTrendTokenRate(t: Translate, value: number | null): string {
-  return value === null ? t("unavailable") : `${formatTokenRate(value)} ${t("tokenRateUnit")}`;
-}
-
-function formatThroughputPeriodRate(value?: number): string {
-  return typeof value === "number" && Number.isFinite(value) ? formatTokenRate(value) : "n/a";
+function formatTrendTokenRate(t: Translate, point: TrendPoint): string {
+  const value = trendOutputThroughputValue(point);
+  return value === null ? t("unavailable") : `${formatTokenRate(value, point.output_token_throughput_coverage)} ${t("tokenRateUnit")}`;
 }
 
 function formatThroughputWindowLabel(seconds?: number): string {

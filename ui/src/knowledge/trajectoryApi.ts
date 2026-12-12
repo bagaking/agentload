@@ -42,12 +42,69 @@ try {
 const headers = () => ({ "Content-Type": "application/json", "X-AgentLoad-Local": "1", ...(capability ? { Authorization: `Bearer ${capability}` } : {}) });
 export async function accessPreference(enabled?: boolean, signal?: AbortSignal): Promise<Access> {
   const response = await fetch("/api/trajectory/access", { method: enabled === undefined ? "GET" : "POST", headers: headers(), body: enabled === undefined ? undefined : JSON.stringify({ enabled }), signal });
-  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  if (!response.ok) throw new TrajectoryError(`HTTP ${response.status}`, response.status);
   return response.json() as Promise<Access>;
 }
-export class TrajectoryError extends Error {
-  constructor(message: string, readonly code: number) { super(message); }
+
+// The native popover, system browser and CLI have separate storage. Only the
+// local server knows whether another surface has revoked access.
+const accessEvents = new EventTarget();
+export function watchTrajectoryAccess(update: (access: Access | null, error: string) => void) {
+  let request: AbortController | undefined;
+  let timer: number | undefined;
+  const cancel = () => {
+    window.clearTimeout(timer);
+    request?.abort();
+    request = undefined;
+  };
+  const denied = () => {
+    cancel();
+    update(null, "access_denied");
+  };
+  const check = async (enabled?: boolean) => {
+    if (enabled === undefined && request) return;
+    cancel();
+    const controller = new AbortController();
+    request = controller;
+    try {
+      const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(8000)]);
+      const access = await accessPreference(enabled, signal);
+      if (controller.signal.aborted) return;
+      update(access, "");
+      if (access.enabled && access.authorized) timer = window.setTimeout(wake, 5000);
+    } catch (err) {
+      if (!controller.signal.aborted) update(null, trajectoryFailure(err));
+    } finally {
+      if (request === controller) request = undefined;
+    }
+  };
+  const wake = () => { if (!document.hidden) void check(); };
+  window.addEventListener("focus", wake);
+  document.addEventListener("visibilitychange", wake);
+  accessEvents.addEventListener("denied", denied);
+  wake();
+  return { check, stop() {
+    cancel();
+    window.removeEventListener("focus", wake);
+    document.removeEventListener("visibilitychange", wake);
+    accessEvents.removeEventListener("denied", denied);
+  } };
 }
+
+export class TrajectoryError extends Error {
+  readonly code: number;
+  constructor(message: string, code: number) { super(message); this.code = code; }
+}
+export function trajectoryFailure(err: unknown): string {
+  if (!(err instanceof TrajectoryError)) return String(err instanceof Error ? err.message : err);
+  if (err.code === -32002 || err.code === -32004) return "source_stale";
+  if (err.code === -32008) return "query_timeout";
+  if (err.code === -32602) return "invalid_query";
+  if (err.code === -32009) return "storage_low";
+  if (err.code === -32003 || err.code === 403) return "access_denied";
+  return err.message;
+}
+export const FAILURE_KEYS: Record<string, string> = { invalid_query: "knowledgeInvalidQuery", source_stale: "knowledgeSourceStale", access_denied: "knowledgeAccessDenied", storage_low: "knowledgeStorageLow", query_timeout: "knowledgeSearchTimeout", query_cancelled: "knowledgeSearchCancelled" };
 export async function trajectoryRPC<T>(method: string, params: unknown, signal?: AbortSignal): Promise<T> {
   const counting = method === "traj.query" && typeof params === "object" && params !== null && "count" in params && params.count === true;
   const timeout = AbortSignal.timeout(counting ? 62000 : 8000);
@@ -58,7 +115,12 @@ export async function trajectoryRPC<T>(method: string, params: unknown, signal?:
     if (timeout.aborted && !signal?.aborted) throw new TrajectoryError("Request timed out", -32008);
     throw error;
   }
+  if (response.status === 403) {
+    accessEvents.dispatchEvent(new Event("denied"));
+    throw new TrajectoryError("Access denied", 403);
+  }
   const body = await response.json() as { result?: T; error?: { code: number; message: string } };
+  if (body.error?.code === -32003) accessEvents.dispatchEvent(new Event("denied"));
   if (!response.ok || body.error) throw new TrajectoryError(body.error?.message ?? `HTTP ${response.status}`, body.error?.code ?? response.status);
   return body.result as T;
 }

@@ -1,5 +1,5 @@
-import { formatAge, formatPct, formatTokenCount, formatTokenUsageSummary, shortID, tokenUsageHasValue, type Translate } from "./format";
-import { normalizedRole, projectLiveTokenRateValue, projectRecentMovementCount, sessionHasRecentMovement, sessionNeedsHumanReview, type SessionRole } from "./metricSemantics";
+import { formatAge, formatPct, formatTokenCount, formatTokenUsageSummary, shortID, tokenUsageHasValue, tokenUsageTotal, type Translate } from "./format";
+import { normalizedRole, projectLiveTokenRateValue, projectRecentMovementCount, sessionHasRecentMovement, sessionNeedsHumanReview, tokenEvidenceAgents, type SessionRole } from "./metricSemantics";
 import type { ToolSessionGroup, SessionWorktreeGroup } from "../types/app";
 import type { LiveSession, LiveTokenRateSample, ProjectSnapshot, Snapshot } from "../types/snapshot";
 
@@ -11,9 +11,10 @@ export { normalizedRole, type SessionRole } from "./metricSemantics";
 // tiebreaker input when it is measured — when the sampler has no value the
 // order falls back to activity, exactly as before.
 export function orderedProjects(snapshot: Snapshot, liveTokenRate?: LiveTokenRateSample): ProjectSnapshot[] {
+  const tokenAgents = tokenEvidenceAgents(snapshot);
   return [...(snapshot.project_focus ?? [])].sort((a, b) => {
-    const rateA = projectLiveTokenRateValue(liveTokenRate, a.project);
-    const rateB = projectLiveTokenRateValue(liveTokenRate, b.project);
+    const rateA = projectLiveTokenRateValue(liveTokenRate, a, tokenAgents);
+    const rateB = projectLiveTokenRateValue(liveTokenRate, b, tokenAgents);
     if (rateA !== null && rateB !== null && rateA !== rateB) return rateB - rateA;
     const activeDelta = projectRecentMovementCount(b) - projectRecentMovementCount(a);
     if (activeDelta) return activeDelta;
@@ -28,9 +29,9 @@ export function projectKey(project?: string): string {
 }
 
 export function sessionsForProject(snapshot: Snapshot, project: ProjectSnapshot): LiveSession[] {
-  const key = projectKey(project.project).toLowerCase();
-  return [...(snapshot.live_sessions ?? [])]
-    .filter((session) => projectKey(session.project).toLowerCase() === key)
+  const key = projectKey(project.project);
+  return (snapshot.live_sessions ?? [])
+    .filter((session) => projectKey(session.project) === key)
     .sort(compareSessionsByFreshness);
 }
 
@@ -88,7 +89,7 @@ export function buildToolSessionGroups(sessions: LiveSession[]): ToolSessionGrou
   const sorted = [...sessions].sort(compareSessionsByFreshness);
   const byID = new Map<string, LiveSession>();
   sorted.forEach((session) => {
-    if (session.session_id) byID.set(session.session_id, session);
+    if (session.session_id) byID.set(sessionIdentity(session), session);
   });
 
   type MutableToolSessionGroup = {
@@ -133,11 +134,10 @@ export function buildToolSessionGroups(sessions: LiveSession[]): ToolSessionGrou
     const role = normalizedRole(session.session_role);
     const group = ensureGroup(session.tool);
     if (role === "subagent") {
-      const parent = session.parent_thread_id ? byID.get(session.parent_thread_id) : undefined;
+      const parent = session.parent_thread_id ? byID.get(sessionIdentity({ tool: session.tool, session_id: session.parent_thread_id })) : undefined;
       if (parent && normalizedRole(parent.session_role) === "main") {
-        const parentGroup = ensureGroup(parent.tool || session.tool);
         const parentKey = sessionIdentity(parent);
-        parentGroup.childrenByParent.set(parentKey, [...(parentGroup.childrenByParent.get(parentKey) ?? []), session]);
+        group.childrenByParent.set(parentKey, [...(group.childrenByParent.get(parentKey) ?? []), session]);
       } else {
         group.unlinked.push(session);
       }
@@ -301,23 +301,21 @@ export function sessionEvidenceItems(t: Translate, session: LiveSession, compact
 
 function modelUsageLabel(t: Translate, usage?: LiveSession["model_usage"]): EvidenceItem | null {
   if (!usage?.length) return null;
-  const rows = usage
+  const measured = usage
     .filter((row) => row.model && row.token_usage && tokenUsageHasValue(row.token_usage))
-    .sort((a, b) => modelTokenTotal(b.token_usage) - modelTokenTotal(a.token_usage))
-    .slice(0, 3)
-    .map((row) => `${row.model}: ${formatTokenCount(modelTokenTotal(row.token_usage))}`);
-  if (!rows.length) return null;
-  const hidden = usage.length > rows.length ? ` +${usage.length - rows.length}` : "";
+    .map((row) => ({ ...row, total: tokenUsageTotal(row.token_usage) }))
+    .sort((a, b) => (b.total ?? 0) - (a.total ?? 0));
+  if (!measured.length) return null;
+  const rows = measured.slice(0, 3).map(({ model, total, token_usage }) => {
+    const value = total === undefined ? formatTokenUsageSummary(token_usage, t) : formatTokenCount(total);
+    return `${model}: ${value}`;
+  });
+  const hidden = measured.length > rows.length ? ` +${measured.length - rows.length}` : "";
   return { label: t("models"), value: rows.join(" · ") + hidden, tone: "good" };
 }
 
-function modelTokenTotal(usage?: NonNullable<LiveSession["model_usage"]>[number]["token_usage"]): number {
-  if (!usage) return 0;
-  return usage.total_tokens ?? (usage.input_tokens ?? 0) + (usage.output_tokens ?? 0) + (usage.cache_creation_input_tokens ?? 0) + (usage.cache_read_input_tokens ?? 0) + (usage.reasoning_output_tokens ?? 0);
-}
-
-export function sessionIdentity(session: LiveSession): string {
-  return session.session_id || session.path || `${session.tool || "tool"}:${session.project || "project"}`;
+export function sessionIdentity(session: Pick<LiveSession, "tool" | "session_id" | "path" | "project">): string {
+  return `${session.tool}:${session.session_id || session.path || session.project}`;
 }
 
 export function sessionIDsText(t: Translate, ids?: string[]): string {
@@ -336,6 +334,7 @@ export function toolDisplayName(toolName?: string): string {
   if (key === "opencode" || key === "opencode-ai") return "OpenCode";
   if (key === "gemini" || key === "gemini-cli") return "Gemini";
   if (key === "grok" || key === "grok-cli") return "Grok";
+  if (key === "cursor") return "Cursor";
   return raw;
 }
 
@@ -347,6 +346,7 @@ export function toolIconName(toolName?: string): string {
   if (key === "opencode" || key === "opencode-ai") return "opencode";
   if (key === "gemini" || key === "gemini-cli") return "gemini";
   if (key === "grok" || key === "grok-cli") return "grok";
+  if (key === "cursor") return "cursor";
   return "";
 }
 

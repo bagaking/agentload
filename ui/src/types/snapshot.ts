@@ -494,7 +494,7 @@ export type LiveSession = {
   host_apps?: HostApp[];
   active_burst?: boolean;
   freshness?: string;
-  needs_review?: boolean;
+  needs_review: boolean;
   attention_state?: "working" | "needs_review" | "unknown" | string;
   attention_reason?: string;
   mapping_method?: string;

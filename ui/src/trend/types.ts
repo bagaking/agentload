@@ -29,6 +29,8 @@ export type ThroughputTrendSeries = {
 };
 
 export type ThroughputTrendSummary = {
+  coverage?: "partial";
+  current_coverage?: "partial";
   max?: number;
   p95?: number;
   avg?: number;
@@ -51,6 +53,7 @@ export type TrendPoint = {
   transcript_sampled?: boolean;
   runtime_sampled?: boolean;
   output_tokens_per_second?: number;
+  output_token_throughput_coverage?: "partial";
   output_token_throughput_state?: "live" | "zero" | "no_data" | "stale" | "unavailable" | string;
   output_token_throughput_window_seconds?: number;
   output_token_active_sessions?: number;

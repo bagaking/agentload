@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
-import type { ActiveElementIdentity, PopoverView, RefreshReason, ViewportState } from "../types/app";
+import { captureViewportState, restoreViewportState } from "./viewport";
+import { isPartial, requestSlot, waitForSlot } from "./refresh";
+import type { PopoverView, RefreshReason } from "../types/app";
 import type { Snapshot, TranscriptStats } from "../types/snapshot";
 
 // Facts from a partial cold-scan snapshot. They describe scan progress only;
@@ -7,7 +9,6 @@ import type { Snapshot, TranscriptStats } from "../types/snapshot";
 export type PendingProgress = { startedAt: number; transcript?: TranscriptStats; processIncomplete: boolean };
 
 const DEFAULT_REFRESH_INTERVAL_MS = 300_000;
-const REFRESH_POLL_DELAYS_MS = [500, 1_000, 2_000, 4_000, 8_000] as const;
 const READER_CONTEXT_TTL_MS = 20_000;
 const READER_REFRESH_FLOOR_MS = 60_000;
 export const REFRESH_INTERVALS_MS = [30_000, 60_000, 120_000, 300_000, 0] as const;
@@ -45,15 +46,16 @@ export function useSnapshotController({
     () => surfaceVisible(view, popoverVisibleRef.current),
     [view],
   );
+  const reportError = useCallback((err: unknown) => {
+    setSnapshotPending(false);
+    setError(err instanceof Error ? err.message : String(err));
+  }, []);
   const markReaderInteraction = useCallback(() => {
     readerActiveUntilRef.current = Date.now() + READER_CONTEXT_TTL_MS;
   }, []);
   const fetchSnapshot = useCallback(async (reason: RefreshReason = "auto") => {
     if (reason === "auto" && !surfaceVisible(view, popoverVisibleRef.current)) return;
-    if (fetchInFlightRef.current) {
-      if (reason === "auto") return;
-      await fetchInFlightRef.current.catch(() => undefined);
-    }
+    if (fetchInFlightRef.current) return fetchInFlightRef.current;
     const fetchWork = (async () => {
       const headers: HeadersInit = {};
       if (reason === "auto" && lastSnapshotETagRef.current) {
@@ -69,13 +71,13 @@ export function useSnapshotController({
       const next = (await response.json()) as Snapshot;
       lastSnapshotETagRef.current = response.headers.get("ETag") || "";
       lastSnapshotReceivedAtRef.current = Date.now();
-      const incomplete = Boolean(next.transcript_stats?.coverage_incomplete || next.process_stats?.incomplete);
-      if (incomplete) {
+      if (isPartial(next)) {
         // A cold scan may return a partial snapshot when its waiter times out.
         // Do not promote that empty projection into the durable UI state: the
         // observer keeps the scan flight alive and a short retry will pick up
         // the complete evidence once it is ready.
         setSnapshotPending(true);
+        setError(null);
         setPendingProgress((current) => ({
           startedAt: current?.startedAt ?? Date.now(),
           transcript: next.transcript_stats,
@@ -84,10 +86,14 @@ export function useSnapshotController({
         if (pendingRetryRef.current === null && surfaceVisible(view, popoverVisibleRef.current)) {
           pendingRetryRef.current = window.setTimeout(() => {
             pendingRetryRef.current = null;
-            if (surfaceVisible(view, popoverVisibleRef.current)) void fetchSnapshot("initial").catch(() => undefined);
+            if (surfaceVisible(view, popoverVisibleRef.current)) void fetchSnapshot("initial").catch(reportError);
           }, 2_000);
         }
         return;
+      }
+      if (pendingRetryRef.current !== null) {
+        window.clearTimeout(pendingRetryRef.current);
+        pendingRetryRef.current = null;
       }
       setSnapshotPending(false);
       setPendingProgress(null);
@@ -108,65 +114,42 @@ export function useSnapshotController({
     try {
       await fetchWork;
     } finally {
-      if (fetchInFlightRef.current === fetchWork) fetchInFlightRef.current = null;
+      fetchInFlightRef.current = null;
     }
-  }, [shellRef, view]);
-  const requestRefreshSlot = useCallback(async () => {
-    const params = new URLSearchParams();
-    if (refreshInterval > 0) params.set("interval_ms", String(refreshInterval));
-    const suffix = params.size ? `?${params.toString()}` : "";
-    const response = await fetch(`/api/refresh${suffix}`, { method: "POST", headers: { "Content-Type": "application/json" } });
-    if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    const body = (await response.json().catch(() => null)) as { refresh_slot_id?: string } | null;
-    return typeof body?.refresh_slot_id === "string" ? body.refresh_slot_id : "";
-  }, [refreshInterval]);
-  const awaitRefreshedSnapshot = useCallback(async (reason: RefreshReason, targetSlot: string) => {
-    const previousToken = lastRenderTokenRef.current;
-    const hasFreshSlot = () => (targetSlot
-      ? lastRenderTokenRef.current === targetSlot
-      : Boolean(lastRenderTokenRef.current) && lastRenderTokenRef.current !== previousToken);
-    if (hasFreshSlot()) return;
-    for (const wait of REFRESH_POLL_DELAYS_MS) {
-      await delay(wait);
-      if (reason === "auto" && !surfaceVisible(view, popoverVisibleRef.current)) return;
-      if (reason === "auto") await fetchSnapshot(reason).catch(() => undefined);
-      else await fetchSnapshot(reason);
-      if (hasFreshSlot()) return;
-    }
-  }, [fetchSnapshot, view]);
-  const refreshSnapshot = useCallback(async () => {
+  }, [reportError, shellRef, view]);
+
+  const refreshingRef = useRef(false);
+  const refresh = useCallback(async (reason: "manual" | "auto") => {
+    if (refreshingRef.current) return;
+    refreshingRef.current = true;
     setRefreshing(true);
     try {
-      const targetSlot = await requestRefreshSlot();
-      await awaitRefreshedSnapshot("manual", targetSlot);
+      const slot = await requestSlot(refreshInterval);
+      if (lastRenderTokenRef.current === slot) {
+        await fetchSnapshot(reason);
+      } else {
+        // Manual requests must finish even if the user immediately dismisses
+        // the popover. In manual mode there is no automatic refresh on reopen.
+        await waitForSlot(slot, () => lastRenderTokenRef.current, () => fetchSnapshot(reason),
+          reason === "auto" ? isSurfaceVisible : undefined);
+      }
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      reportError(err);
     } finally {
+      refreshingRef.current = false;
       setRefreshing(false);
     }
-  }, [awaitRefreshedSnapshot, requestRefreshSlot]);
-  const refreshAutomatically = useCallback(async () => {
-    const targetSlot = await requestRefreshSlot().catch(() => null);
-    if (targetSlot === null) return;
-    await awaitRefreshedSnapshot("auto", targetSlot);
-  }, [awaitRefreshedSnapshot, requestRefreshSlot]);
+  }, [fetchSnapshot, isSurfaceVisible, refreshInterval, reportError]);
+  const refreshSnapshot = useCallback(() => refresh("manual"), [refresh]);
   const chooseRefreshInterval = useCallback((next: number) => {
     if (!REFRESH_INTERVALS_MS.includes(next as (typeof REFRESH_INTERVALS_MS)[number])) return;
     window.localStorage.setItem(REFRESH_INTERVAL_STORAGE_KEY, String(next));
     setRefreshInterval(next);
   }, []);
-  const cycleRefreshInterval = useCallback(() => {
-    const index = REFRESH_INTERVALS_MS.indexOf(refreshInterval as (typeof REFRESH_INTERVALS_MS)[number]);
-    const next = REFRESH_INTERVALS_MS[(index + 1) % REFRESH_INTERVALS_MS.length];
-    chooseRefreshInterval(next);
-  }, [refreshInterval, chooseRefreshInterval]);
 
   useEffect(() => {
-    void fetchSnapshot("initial").catch((err) => {
-      setSnapshotPending(false);
-      setError(err instanceof Error ? err.message : String(err));
-    });
-  }, [fetchSnapshot]);
+    void fetchSnapshot("initial").catch(reportError);
+  }, [fetchSnapshot, reportError]);
 
   useEffect(() => () => {
     if (pendingRetryRef.current !== null) window.clearTimeout(pendingRetryRef.current);
@@ -196,7 +179,7 @@ export function useSnapshotController({
           refreshTimerRef.current = window.setTimeout(fire, remaining);
           return;
         }
-        if (!fetchInFlightRef.current) await refreshAutomatically();
+        if (!fetchInFlightRef.current) await refresh("auto");
         if (!cancelled) schedule();
       };
       refreshTimerRef.current = window.setTimeout(fire, wait);
@@ -206,31 +189,29 @@ export function useSnapshotController({
       cancelled = true;
       clearTimer();
     };
-  }, [fetchSnapshot, popoverView, refreshAutomatically, refreshInterval, shellRef, surfaceVersion, view]);
+  }, [popoverView, refresh, refreshInterval, shellRef, surfaceVersion, view]);
 
   useEffect(() => {
-    const refreshIfStale = () => {
-      if (!surfaceVisible(view,popoverVisibleRef.current))return;
-      if(!snapshotRef.current || snapshotPending){void fetchSnapshot("initial").catch(()=>undefined);return;}
-      if(!refreshInterval)return;
-      const staleAfter = Math.max(DEFAULT_REFRESH_INTERVAL_MS, refreshInterval);
-      if (!snapshotRef.current || Date.now() - lastSnapshotReceivedAtRef.current >= staleAfter) {
-        void refreshAutomatically();
-      }
-    };
     const onVisibilityChange = () => {
-      setSurfaceVersion((value) => value + 1);
-      refreshIfStale();
+      setSurfaceVersion(value => value + 1);
+      if (!isSurfaceVisible()) {
+        if (pendingRetryRef.current !== null) window.clearTimeout(pendingRetryRef.current);
+        pendingRetryRef.current = null;
+        return;
+      }
+      if (!snapshotRef.current || snapshotPending) {
+        void fetchSnapshot("initial").catch(reportError);
+      } else if (refreshInterval && Date.now() - lastSnapshotReceivedAtRef.current >= refreshInterval) {
+        void refresh("auto");
+      }
     };
     const onPopoverShown = () => {
       popoverVisibleRef.current = true;
-      setSurfaceVersion((value) => value + 1);
-      refreshIfStale();
+      onVisibilityChange();
     };
     const onPopoverHidden = () => {
       popoverVisibleRef.current = false;
-      if (pendingRetryRef.current !== null) { window.clearTimeout(pendingRetryRef.current); pendingRetryRef.current=null; }
-      setSurfaceVersion((value) => value + 1);
+      onVisibilityChange();
     };
     document.addEventListener("visibilitychange", onVisibilityChange);
     window.addEventListener("agentLoadPopoverShown", onPopoverShown);
@@ -240,7 +221,7 @@ export function useSnapshotController({
       window.removeEventListener("agentLoadPopoverShown", onPopoverShown);
       window.removeEventListener("agentLoadPopoverHidden", onPopoverHidden);
     };
-  }, [fetchSnapshot, snapshotPending, refreshAutomatically, refreshInterval, view]);
+  }, [fetchSnapshot, isSurfaceVisible, snapshotPending, refresh, refreshInterval, reportError]);
 
   useEffect(() => {
     const shouldMarkReaderEvent = (event: Event) => {
@@ -269,15 +250,10 @@ export function useSnapshotController({
     refreshing,
     refreshInterval,
     refreshSnapshot,
-    cycleRefreshInterval,
     chooseRefreshInterval,
     isSurfaceVisible,
     surfaceVisible: isSurfaceVisible(),
   };
-}
-
-function delay(ms: number): Promise<void> {
-  return new Promise((resolve) => window.setTimeout(resolve, ms));
 }
 
 function initialRefreshInterval(): number {
@@ -315,59 +291,4 @@ function readerContextActive(view: SurfaceView, popoverView: PopoverView, shell:
     if (scroller && scroller.scrollTop > 8) return true;
   }
   return false;
-}
-
-function captureViewportState(shell: HTMLElement | null): ViewportState {
-  const active = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-  const selectors = [".popover-current-scroll", ".popover-surface", ".dashboard-surface", ".project-tree-list", ".ledger-nav-list", ".log"];
-  const scrollTargets = selectors.flatMap((selector) => {
-    const root = shell ?? document;
-    return Array.from(root.querySelectorAll<HTMLElement>(selector)).map((element, index) => ({
-      selector,
-      index,
-      top: element.scrollTop,
-      left: element.scrollLeft,
-    }));
-  });
-  return {
-    windowX: window.scrollX,
-    windowY: window.scrollY,
-    activeElement: active,
-    activeIdentity: activeElementIdentity(active),
-    scrollTargets,
-  };
-}
-
-function restoreViewportState(state: ViewportState) {
-  window.requestAnimationFrame(() => {
-    state.scrollTargets.forEach((target) => {
-      const element = document.querySelectorAll<HTMLElement>(target.selector)[target.index];
-      if (!element) return;
-      element.scrollTop = target.top;
-      element.scrollLeft = target.left;
-    });
-    window.scrollTo(state.windowX, state.windowY);
-    const active = state.activeElement?.isConnected ? state.activeElement : findElementFromIdentity(state.activeIdentity);
-    if (active && document.activeElement !== active) active.focus({ preventScroll: true });
-  });
-}
-
-function activeElementIdentity(active: HTMLElement | null): ActiveElementIdentity | null {
-  if (!active) return null;
-  const keyed = active.closest<HTMLElement>("[data-focus-key]");
-  if (keyed?.dataset.focusKey) return { type: "focus-key", key: keyed.dataset.focusKey };
-  if (active.id) return { type: "selector", selector: `#${cssEscape(active.id)}` };
-  return null;
-}
-
-function findElementFromIdentity(identity: ActiveElementIdentity | null): HTMLElement | null {
-  if (!identity) return null;
-  if (identity.type === "selector") return document.querySelector<HTMLElement>(identity.selector);
-  const nodes = Array.from(document.querySelectorAll<HTMLElement>("[data-focus-key]"));
-  return nodes.find((node) => node.dataset.focusKey === identity.key) ?? null;
-}
-
-function cssEscape(value: string): string {
-  if (window.CSS?.escape) return window.CSS.escape(value);
-  return value.replace(/["\\#.;:[\],>+~*^$|=()\s]/g, "\\$&");
 }

@@ -38,6 +38,7 @@ type RiverModel = {
   snapMs: number;
   windowSeconds: number | null;
   periodTotalAll: number;
+  coverage?: "partial";
 };
 
 type HoverState = { xRatio: number; index: number | null };
@@ -64,7 +65,7 @@ export function ThroughputRiver({
   projectWorktrees?: Map<string, { worktrees?: string[]; branches?: string[] }>;
 }) {
   const model = useMemo(() => buildRiverModel(points, from, to), [points, from, to]);
-  const fallbackIndex = model.data.length - 1;
+  const latestIndex = model.data.length - 1;
   const pinIndex = model.data.findIndex((datum) => datum.at === selectedAt);
   const [hover, setHover] = useState<HoverState | null>(null);
   const [expanded, setExpanded] = useState(false);
@@ -72,9 +73,15 @@ export function ThroughputRiver({
   const hoverFrameRef = useRef<number | null>(null);
 
   // Values follow the inspected instant (hover wins over pin); default = period averages.
-  const hoverSampleIndex = hover?.index ?? null;
+  const hoverSampleIndex = hover?.index != null && model.data[hover.index] ? hover.index : null;
   const deckIndex = hoverSampleIndex != null ? hoverSampleIndex : pinIndex >= 0 ? pinIndex : null;
   const deckDatum = deckIndex != null ? model.data[deckIndex] : null;
+  const coverage = deckDatum ? deckDatum.point.output_token_throughput_coverage : model.coverage;
+  const projectRate = (value: number) => !value && coverage === "partial" ? "—" : formatTokenRate(value, coverage);
+
+  useEffect(() => {
+    if (selectedAt && pinIndex < 0) onSelect(undefined);
+  }, [selectedAt, pinIndex, onSelect]);
 
   // Rank by the number each row actually shows. Ordering by period total while
   // displaying the inspected instant put a 113 token/s project below an 83, and
@@ -134,11 +141,11 @@ export function ThroughputRiver({
       if (pinIndex >= 0) onSelect(undefined);
       return;
     }
-    const start = hoverSampleIndex ?? (pinIndex >= 0 ? pinIndex : fallbackIndex);
-    const current = Math.max(0, Math.min(fallbackIndex, start));
+    const start = hoverSampleIndex ?? (pinIndex >= 0 ? pinIndex : latestIndex);
+    const current = Math.max(0, Math.min(latestIndex, start));
     if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
       event.preventDefault();
-      const next = Math.max(0, Math.min(fallbackIndex, current + (event.key === "ArrowLeft" ? -1 : 1)));
+      const next = Math.max(0, Math.min(latestIndex, current + (event.key === "ArrowLeft" ? -1 : 1)));
       commitHover({ xRatio: ratioOf(next), index: next });
     }
     if (event.key === "Enter" || event.key === " ") {
@@ -160,8 +167,8 @@ export function ThroughputRiver({
 
   const pinX = pinIndex >= 0 ? pointX(model.data[pinIndex].timestamp, model.minAt, model.maxAt) : 0;
   const pinY = pinIndex >= 0 ? valueY(model.data[pinIndex].total, model.maxTotal) : 0;
-  const hoverX = hover ? (hover.index != null ? pointX(model.data[hover.index].timestamp, model.minAt, model.maxAt) : PAD.left + hover.xRatio * (WIDTH - PAD.left - PAD.right)) : 0;
-  const hoverSample = hover?.index != null ? model.data[hover.index] : null;
+  const hoverX = hover ? (hoverSampleIndex != null ? pointX(model.data[hoverSampleIndex].timestamp, model.minAt, model.maxAt) : PAD.left + hover.xRatio * (WIDTH - PAD.left - PAD.right)) : 0;
+  const hoverSample = hoverSampleIndex != null ? model.data[hoverSampleIndex] : null;
   const hoverY = hoverSample ? valueY(hoverSample.total, model.maxTotal) : HEIGHT * 0.5;
   const tooltipTargetAt = hover ? model.minAt + hover.xRatio * domainMs : 0;
 
@@ -243,8 +250,8 @@ export function ThroughputRiver({
             {hoverSample ? (
               <>
                 <strong>{formatRiverTime(hoverSample.at)}</strong>
-                <span><b>{t("outputThroughput")}</b><em>{formatTokenRate(hoverSample.total)} {t("tokenRateUnit")}</em></span>
-                <span><b>{t("trendReadoutContributors")}</b><em>{trendOutputThroughputActiveSessions(hoverSample.point) ?? 0}</em></span>
+                <span><b>{t("outputThroughput")}</b><em>{formatTokenRate(hoverSample.total, hoverSample.point.output_token_throughput_coverage)} {t("tokenRateUnit")}</em></span>
+                <span><b>{t("trendReadoutContributors")}</b><em>{trendOutputThroughputActiveSessions(hoverSample.point) ?? "—"}</em></span>
                 {model.windowSeconds ? <span><b>{t("windowSize")}</b><em>{model.windowSeconds}s</em></span> : null}
               </>
             ) : (
@@ -263,7 +270,7 @@ export function ThroughputRiver({
             <span className="ranking-head-title">{t("throughputProjectSplit")}</span>
             <small>{deckDatum ? formatRiverTime(deckDatum.at) : t("throughputPeriodAvg")}</small>
           </div>
-          <div className="ranking-sort-note">{t("throughputRankedByPeriodTotal")}{smoothing ? ` · ${smoothing}` : ""}</div>
+          <div className="ranking-sort-note">{t("throughputRankedByRate")}{smoothing ? ` · ${smoothing}` : ""}</div>
           <div className="ranking-list">
             {visibleRows.map((row) => {
               const value = row.value;
@@ -271,7 +278,7 @@ export function ThroughputRiver({
               const share = deckDatum
                 ? shareOf(value, deckDatum.total)
                 : shareOf(row.totalTokens, model.periodTotalAll);
-              const meta = projectWorktrees?.get(row.key.toLowerCase());
+              const meta = projectWorktrees?.get(row.key);
               const branchTag = meta?.branches?.[0] || meta?.worktrees?.[0];
               return (
                 <div key={row.key} className={`ranking-row ${active ? "is-active" : "is-idle"}`}>
@@ -285,9 +292,9 @@ export function ThroughputRiver({
                       </span>
                     ) : null}
                     <span className={`ranking-rate ${active ? "has-rate" : "zero-rate"}`}>
-                      {formatTokenRate(value)} {t("tokenRateUnit")}
+                      {projectRate(value)} {t("tokenRateUnit")}
                     </span>
-                    <span className="ranking-pct">{active ? share.text : "—"}</span>
+                    <span className="ranking-pct">{!active && coverage === "partial" ? "—" : share.text}</span>
                   </div>
                   <div className="ranking-bar-track">
                     <div className="ranking-bar-fill" style={{ width: active ? `${share.barWidth}%` : "0%", backgroundColor: row.color }} />
@@ -310,10 +317,10 @@ export function ThroughputRiver({
           {visibleRows.map((row) => {
             const value = row.value;
             return (
-              <span key={row.key} title={`${row.label}: ${formatTokenRate(value)} ${t("tokenRateUnit")}`}>
+              <span key={row.key} title={`${row.label}: ${projectRate(value)} ${t("tokenRateUnit")}`}>
                 <i style={{ backgroundColor: row.color }} />
                 <b>{row.label}</b>
-                <em>{formatTokenRate(value)}</em>
+                <em>{projectRate(value)}</em>
               </span>
             );
           })}
@@ -382,11 +389,13 @@ function buildRiverModel(points: TrendPoint[], from?: string, to?: string): Rive
   const windowValues = data.map((d) => trendOutputThroughputWindowSeconds(d.point)).filter((v): v is number => v != null);
   const windowSeconds = windowValues.length ? Math.round(median(windowValues)) : null;
   const periodTotalAll = data.reduce((sum, d) => sum + d.total, 0);
-  return { data, layers, colors, maxTotal, minAt, maxAt, snapMs, windowSeconds, periodTotalAll };
+  const coverage = data.some(d => d.point.output_token_throughput_coverage === "partial") ? "partial" : undefined;
+  return { data, coverage, layers, colors, maxTotal, minAt, maxAt, snapMs, windowSeconds, periodTotalAll };
 }
 
 function shareOf(value: number, total: number): { text: string; barWidth: number } {
-  if (total <= 0 || value <= 0) return { text: "—", barWidth: 0 };
+  if (total <= 0) return { text: "—", barWidth: 0 };
+  if (value <= 0) return { text: "0%", barWidth: 0 };
   const pct = (value / total) * 100;
   const text = pct < 1 ? "<1%" : `${pct.toFixed(pct < 10 ? 1 : 0)}%`;
   return { text, barWidth: Math.max(2, Math.min(100, pct)) };

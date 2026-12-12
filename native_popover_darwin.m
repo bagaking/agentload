@@ -118,8 +118,8 @@
     // backing exposes the desktop through the entire panel during startup.
     // Only the clipped corners stay transparent; the page owns its theme once
     // it renders, including the light theme.
-    NSColor *startupBackground = [NSColor colorWithSRGBRed:7.0/255.0
-        green:10.0/255.0 blue:14.0/255.0 alpha:1.0];
+    NSColor *startupBackground = [NSColor colorWithSRGBRed:9.0/255.0
+        green:8.0/255.0 blue:13.0/255.0 alpha:1.0];
     web.layer.backgroundColor = startupBackground.CGColor;
     if (@available(macOS 12.0, *)) {
         web.underPageBackgroundColor = startupBackground;
@@ -684,8 +684,8 @@
             NSDictionary *surface = (NSDictionary *)body;
             BOOL light = [[surface objectForKey:@"theme"] isEqual:@"light"];
             NSColor *background = light
-                ? [NSColor colorWithSRGBRed:244.0/255.0 green:247.0/255.0 blue:248.0/255.0 alpha:1.0]
-                : [NSColor colorWithSRGBRed:7.0/255.0 green:10.0/255.0 blue:14.0/255.0 alpha:1.0];
+                ? [NSColor colorWithSRGBRed:246.0/255.0 green:245.0/255.0 blue:249.0/255.0 alpha:1.0]
+                : [NSColor colorWithSRGBRed:9.0/255.0 green:8.0/255.0 blue:13.0/255.0 alpha:1.0];
             self.startupSurface.layer.backgroundColor = background.CGColor;
             self.panel.contentView.layer.backgroundColor = background.CGColor;
             if (@available(macOS 12.0, *)) self.webView.underPageBackgroundColor = background;
@@ -715,9 +715,20 @@
             return;
         }
         if ([action isEqualToString:@"open_dashboard"]) {
-            NSString *target = [self.dashboardURL copy];
-            if (target.length == 0) return;
-            NSURL *u = [NSURL URLWithString:target];
+            NSURLComponents *target = self.dashboardURL.length ? [NSURLComponents componentsWithString:self.dashboardURL] : nil;
+            if (target == nil) return;
+            // Only workbench route keys pass through; the capability stays in
+            // the fragment the host configured.
+            NSString *query = [body isKindOfClass:[NSDictionary class]] ? [(NSDictionary *)body objectForKey:@"query"] : nil;
+            if ([query isKindOfClass:[NSString class]] && query.length > 0) {
+                NSArray<NSString *> *keys = @[@"tab", @"trace", @"event", @"q"];
+                NSMutableArray<NSURLQueryItem *> *items = [NSMutableArray array];
+                for (NSURLQueryItem *item in [NSURLComponents componentsWithString:[@"?" stringByAppendingString:query]].queryItems) {
+                    if ([keys containsObject:item.name] && item.value.length > 0 && item.value.length <= 512) [items addObject:item];
+                }
+                target.queryItems = items.count ? items : nil;
+            }
+            NSURL *u = target.URL;
             if (u == nil) return;
             [[NSWorkspace sharedWorkspace] openURL:u];
             [self hide];

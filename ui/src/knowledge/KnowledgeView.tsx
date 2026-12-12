@@ -1,7 +1,9 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
-import { ArrowLeft, Search, X, ChevronDown, ChevronRight, LoaderCircle, SlidersHorizontal, LockKeyhole } from "lucide-react";
-import { accessPreference, querySelector, trajectoryRPC, TrajectoryError, type Access, type AttentionResult, type ContextManifest, type Coverage, type Entity, type Knowledge, type QueryResult, type RelationResult, type Selector, type Slice, type TrajectoryContext, type TrajectorySession } from "./trajectoryApi";
-import { AttentionDetails, ContextDetails, CoverageNotice, EntityDetails, KnowledgeDetails, SourceButton } from "./EvidenceViews";
+import { ArrowLeft, ArrowUpRight, Search, X, ChevronDown, ChevronRight, LoaderCircle, SlidersHorizontal, LockKeyhole } from "lucide-react";
+import { postHostAction } from "../lib/host";
+import { useTrajectoryAccess } from "../workbench/useTrajectoryAccess";
+import { FAILURE_KEYS, querySelector, trajectoryFailure, trajectoryRPC, type AttentionResult, type ContextManifest, type Coverage, type Entity, type Knowledge, type QueryResult, type RelationResult, type Selector, type Slice, type TrajectoryContext, type TrajectorySession } from "./trajectoryApi";
+import { AttentionDetails, ContextDetails, CoverageNotice, EntityDetails, KnowledgeDetails } from "./EvidenceViews";
 import { evidenceLabel } from "./knowledgeLabels";
 import { EvidenceTimeline, HighlightedText } from "./EvidenceStep";
 import { formatCopy } from "../lib/format";
@@ -63,8 +65,28 @@ function mergePage(previous: QueryResult, next: QueryResult): QueryResult {
   return value;
 }
 
-export function KnowledgeView({ t, surfaceVisible }: { t: (key: string) => string; surfaceVisible: boolean }) {
-  const [access, setAccess] = useState<Access | null>(null);
+type KnowledgeProps = { t: (key: string) => string; surfaceVisible: boolean };
+
+export function KnowledgeView({ t, surfaceVisible }: KnowledgeProps) {
+  const { access, ready, pending, error, enable, disable, retry } = useTrajectoryAccess(surfaceVisible);
+  // Removing the reader drops every loaded record and aborts its pending reads.
+  if (ready) return <KnowledgeReader t={t} surfaceVisible={surfaceVisible} disable={disable} />;
+  return <div className="knowledge-prototype browsing" data-knowledge-ready={!pending}>
+    <header className="knowledge-heading"><h2>{t("knowledgeSimpleTitle")}</h2><span className="knowledge-sample"><LockKeyhole size={11} />{t("knowledgeLocal")}</span></header>
+    {pending && <div className="knowledge-empty" role="status"><strong>{t("knowledgeCheckingAccess")}</strong></div>}
+    {access && <div className="knowledge-empty">
+      <strong>{t(access.authorized ? "knowledgeEnableTitle" : "knowledgeOpenFromAppTitle")}</strong>
+      <p>{t(access.authorized ? "knowledgeEnableDetail" : "knowledgeOpenFromApp")}</p>
+      {access.authorized && <button className="knowledge-read-process" type="button" onClick={enable}>{t("knowledgeEnable")}</button>}
+    </div>}
+    {error && <div className="knowledge-search-error" role="alert">
+      <strong>{t(FAILURE_KEYS[error] ?? "knowledgeReadError")}</strong>
+      <button type="button" className="knowledge-retry" onClick={retry}>{t("knowledgeRetry")}</button>
+    </div>}
+  </div>;
+}
+
+function KnowledgeReader({ t, surfaceVisible, disable }: KnowledgeProps & { disable: () => void }) {
   const [query, setQuery] = useState("");
   const [draft, setDraft] = useState("");
   const [elapsed, setElapsed] = useState(0);
@@ -89,7 +111,7 @@ export function KnowledgeView({ t, surfaceVisible }: { t: (key: string) => strin
   const [graphMounted, setGraphMounted] = useState(false);
   const [raw, setRaw] = useState<RawWindow | null>(null);
   const [error, setError] = useState("");
-  const [busy, setBusy] = useState<Record<string, boolean>>({ access: true });
+  const [busy, setBusy] = useState<Record<string, boolean>>({});
   const [view, setView] = useState<DetailView>("evidence");
   const [refs, setRefs] = useState(false);
   const [revision, setRevision] = useState(0);
@@ -103,11 +125,11 @@ export function KnowledgeView({ t, surfaceVisible }: { t: (key: string) => strin
   const queryStarted = useRef(0);
   const indexPending = Boolean(result?.coverage.gaps.includes("index_pending"));
   const searchIndexPending = Boolean(result?.coverage.gaps.includes("search_index_pending"));
-  const pending = Object.values(busy).some(Boolean) || Boolean(access?.enabled && access.authorized && !result && !error);
+  const pending = Object.values(busy).some(Boolean) || (!result && !error);
   const setPending = (key: string, value: boolean) => setBusy(previous => ({ ...previous, [key]: value }));
   const start = (key: string) => { requests.current.get(key)?.abort(); const controller = new AbortController(); requests.current.set(key, controller); if (key === "query") { queryStarted.current = performance.now(); setElapsed(0); } setPending(key, true); return controller; };
-  const failed = (err: unknown) => setError(err instanceof TrajectoryError ? err.code === -32002 || err.code === -32004 ? "source_stale" : err.code === -32008 ? "query_timeout" : err.code === -32602 ? "invalid_query" : err.code === -32009 ? "storage_low" : err.code === -32003 || err.code === 403 ? "access_denied" : err.message : String(err));
-  const abortDetail = () => { for (const [key, controller] of requests.current) if (key !== "query" && key !== "access") controller.abort(); setBusy(previous => ({ query: previous.query, access: previous.access })); };
+  const failed = (err: unknown) => setError(trajectoryFailure(err));
+  const abortDetail = () => { for (const [key, controller] of requests.current) if (key !== "query") controller.abort(); setBusy(previous => ({ query: previous.query })); };
 
   useEffect(() => () => { for (const controller of requests.current.values()) controller.abort(); }, []);
 
@@ -120,13 +142,6 @@ export function KnowledgeView({ t, surfaceVisible }: { t: (key: string) => strin
 
   useEffect(() => {
     if (!surfaceVisible) { for (const controller of requests.current.values()) controller.abort(); setBusy({}); return; }
-    const controller = start("access");
-    void accessPreference(undefined, controller.signal).then(value => {
-      if (controller.signal.aborted) return;
-      setAccess(value);
-      if (!value.enabled || !value.authorized) { setEpisode(null); setResult(null); setEpisodes([]); setSlice(null); setRecord(null); setEntity(null); setNotes([]); setGraph(null); setContexts([]); setAttention(null); setManifest(null); setContextSelection(null); setRaw(null); }
-    }).catch(err => { if (!controller.signal.aborted) failed(err); }).finally(() => { if (!controller.signal.aborted) setPending("access", false); });
-    return () => controller.abort();
   }, [surfaceVisible]);
 
   const hydrate = async (value: QueryResult, signal: AbortSignal) => {
@@ -146,7 +161,7 @@ export function KnowledgeView({ t, surfaceVisible }: { t: (key: string) => strin
 
   useEffect(() => {
     if (episode) { setPending("query", false); return; }
-    if (!surfaceVisible || busy.access || !access?.enabled || !access.authorized) return;
+    if (!surfaceVisible) return;
     const current = ++generation.current;
     const controller = start("query");
     setError("");
@@ -159,7 +174,7 @@ export function KnowledgeView({ t, surfaceVisible }: { t: (key: string) => strin
       }).catch(err => { if (!controller.signal.aborted && generation.current === current) { failed(err); setResult(null); setEpisodes([]); } }).finally(() => { if (!controller.signal.aborted && generation.current === current) setPending("query", false); });
     }, 0);
     return () => { clearTimeout(timer); controller.abort(); };
-  }, [access?.enabled, access?.authorized, busy.access, query, revision, queryRefresh, surfaceVisible, episode?.id]);
+  }, [query, revision, queryRefresh, surfaceVisible, episode?.id]);
 
   useEffect(() => {
     if (!surfaceVisible || !episode || (view !== "insight" && view !== "relations")) return;
@@ -186,11 +201,11 @@ export function KnowledgeView({ t, surfaceVisible }: { t: (key: string) => strin
   }, [episode?.id, contextScope, surfaceVisible, view, revision]);
 
   useEffect(() => {
-    if (!surfaceVisible || !episode || !contextSelection || view !== "insight" || busy.access || !access?.enabled || !access.authorized) return;
+    if (!surfaceVisible || !episode || !contextSelection || view !== "insight") return;
     const controller = start("manifest");
     void trajectoryRPC<ContextManifest>("traj.get", { id: contextSelection.id, view: "context", around: 0, member_offset: contextSelection.offset, max_bytes: 5120 }, controller.signal).then(value => { if (!controller.signal.aborted) setManifest(value); }).catch(err => { if (!controller.signal.aborted) { setManifest(null); failed(err); } }).finally(() => { if (!controller.signal.aborted) setPending("manifest", false); });
     return () => { controller.abort(); setPending("manifest", false); };
-  }, [contextSelection, episode?.id, contextScope, surfaceVisible, view, access?.enabled, access?.authorized, busy.access, revision]);
+  }, [contextSelection, episode?.id, contextScope, surfaceVisible, view, revision]);
 
   useEffect(() => {
     if (!surfaceVisible || !episode || view !== "relations" || graph) return;
@@ -205,12 +220,6 @@ export function KnowledgeView({ t, surfaceVisible }: { t: (key: string) => strin
   };
   const cancelSearch = () => { generation.current++; requests.current.get("query")?.abort(); setPending("query", false); setError("query_cancelled"); };
   const clearSearch = () => { submitSearch(""); search.current?.focus(); };
-  const setEnabled = async (enabled: boolean) => {
-    const controller = start("access"); setError("");
-    try { const value = await accessPreference(enabled, controller.signal); if (!controller.signal.aborted) { setAccess(value); setEpisode(null); setSlice(null); setRecord(null); setEntity(null); setNotes([]); setGraph(null); setContexts([]); setAttention(null); setManifest(null); setContextSelection(null); setRaw(null); setResult(null); setEpisodes([]); } }
-    catch (err) { if (!controller.signal.aborted) failed(err); }
-    finally { if (!controller.signal.aborted) setPending("access", false); }
-  };
   const readEvidence = async (id: string) => {
     const controller = start("read"); setError(""); setRaw(null); decoder.current = null;
     try { const value = await trajectoryRPC<Slice>("traj.get", { id, around: 3, max_bytes: 5120 }, controller.signal); if (!controller.signal.aborted) setSlice(value); }
@@ -282,15 +291,14 @@ export function KnowledgeView({ t, surfaceVisible }: { t: (key: string) => strin
   };
   const selectedEvent = slice?.events.find(event => event.id === selectedID) ?? slice?.events.find(event => event.id === slice.focus_id);
   const queryWords = plainQueryWords(query);
-  const searching = Boolean(access?.enabled && access.authorized && busy.query);
+  const searching = Boolean(busy.query);
   const badge = <span className="knowledge-sample"><LockKeyhole size={11} />{t("knowledgeLocal")}</span>;
-  const ready = (access !== null || Boolean(error)) && !pending && (!episode || view !== "relations" || graphMounted || Boolean(error));
-  const errorKeys: Record<string, string> = { invalid_query: "knowledgeInvalidQuery", source_stale: "knowledgeSourceStale", access_denied: "knowledgeAccessDenied", storage_low: "knowledgeStorageLow", query_timeout: "knowledgeSearchTimeout", query_cancelled: "knowledgeSearchCancelled" };
+  const ready = !pending && (!episode || view !== "relations" || graphMounted || Boolean(error));
   const inspector = record ? <KnowledgeDetails record={record} onRead={readSource} onPick={id => void pick(id)} t={t} /> : entity ? <EntityDetails entity={entity} onRead={readSource} t={t} /> : <div className="knowledge-inspector recorded"><div className="knowledge-section-heading"><span>{t("knowledgeRecorded")}</span><span>{episode?.agent}</span></div><h3>{selectedEvent?.tool?.name || episode?.session?.last_action || t("knowledgeNoAction")}</h3>{selectedEvent?.text ? <details className="knowledge-recorded-excerpt"><summary>{t("knowledgeRecordText")}</summary><p>{selectedEvent.text}</p></details> : null}<dl><div><dt>{t("knowledgeKindSession")}</dt><dd><code>{episode?.session?.native_id || episode?.id}</code></dd></div><div><dt>{t("knowledgeLimit")}</dt><dd>{t("knowledgeActualInputUnknown")}</dd></div></dl><button className="knowledge-read-process" type="button" onClick={() => setView("evidence")}>{t("knowledgeReadProcess")}<ChevronRight size={13} /></button></div>;
 
   return <div className={`knowledge-prototype ${episode ? "reading" : "browsing"}`} data-knowledge-ready={ready ? "true" : "false"}>
     {episode ? <>
-      <header className="knowledge-heading"><button className="knowledge-back" type="button" onClick={back}><ArrowLeft size={14} />{t(query ? "knowledgeBackQuery" : "knowledgeAllExperiences")}</button>{badge}</header>
+      <header className="knowledge-heading"><button className="knowledge-back" type="button" onClick={back}><ArrowLeft size={14} />{t(query ? "knowledgeBackQuery" : "knowledgeAllExperiences")}</button><button className="knowledge-open-workbench" type="button" onClick={() => postHostAction("open_dashboard", { tab: "traces", trace: episode.id, event: [selectedEvent?.id, slice?.focus_id, episode.eventIDs[0]].find(id => id?.startsWith("e.")) })}>{t("wbOpenInWorkbench")}<ArrowUpRight size={12} /></button></header>
       <div className="knowledge-story"><span>{episode.agent}</span><h2 title={episode.title}>{episode.title}</h2></div>
       <div className="knowledge-detail-tabs" role="tablist" aria-label={t("knowledgeDetailViews")} onKeyDown={event => { const index = views.indexOf(view); const next = event.key === "Home" ? views[0] : event.key === "End" ? views[2] : event.key === "ArrowRight" ? views[(index + 1) % views.length] : event.key === "ArrowLeft" ? views[(index + views.length - 1) % views.length] : null; if (!next) return; event.preventDefault(); setView(next); document.getElementById(`knowledge-tab-${next}`)?.focus(); }}>
         {views.map(item => <button id={`knowledge-tab-${item}`} type="button" key={item} role="tab" aria-selected={view === item} aria-controls="knowledge-detail-panel" tabIndex={view === item ? 0 : -1} onClick={() => setView(item)}>{t(viewKeys[item])}</button>)}
@@ -311,12 +319,7 @@ export function KnowledgeView({ t, surfaceVisible }: { t: (key: string) => strin
       </section>
     </> : <>
       <header className="knowledge-heading"><h2>{t("knowledgeSimpleTitle")}</h2>{badge}</header>
-      {!access ? <div className="knowledge-empty" role="status"><strong>{t("knowledgeCheckingAccess")}</strong></div> : !access.enabled || !access.authorized ? <div className="knowledge-empty">
-        <strong>{t(access.authorized ? "knowledgeEnableTitle" : "knowledgeOpenFromAppTitle")}</strong>
-        <p>{t(access.authorized ? "knowledgeEnableDetail" : "knowledgeOpenFromApp")}</p>
-        {access.authorized ? <button className="knowledge-read-process" type="button" disabled={pending} onClick={() => void setEnabled(true)}>{t("knowledgeEnable")}</button> : null}
-      </div> : <>
-        <form className="knowledge-search" role="search" onSubmit={event => { event.preventDefault(); submitSearch(); }}><Search size={15} /><input ref={search} type="search" value={draft} aria-label={t("knowledgeSimpleSearch")} placeholder={t("knowledgeSimpleSearch")} onChange={event => setDraft(event.target.value)} onKeyDown={event => { if (event.key === "Escape") { event.preventDefault(); if (busy.query) cancelSearch(); else clearSearch(); } else if (event.key === "ArrowDown" && episodes.length) { event.preventDefault(); resultList.current?.querySelector<HTMLButtonElement>("[data-session-id]")?.focus(); } }} />{draft ? <button className="knowledge-clear" type="button" aria-label={t("knowledgeClear")} onClick={clearSearch}><X size={15} /></button> : null}<button className="knowledge-submit" type="submit" disabled={busy.access}>{t("knowledgeSearchSubmit")}<kbd>↵</kbd></button></form>
+        <form className="knowledge-search" role="search" onSubmit={event => { event.preventDefault(); submitSearch(); }}><Search size={15} /><input ref={search} type="search" value={draft} aria-label={t("knowledgeSimpleSearch")} placeholder={t("knowledgeSimpleSearch")} onChange={event => setDraft(event.target.value)} onKeyDown={event => { if (event.key === "Escape") { event.preventDefault(); if (busy.query) cancelSearch(); else clearSearch(); } else if (event.key === "ArrowDown" && episodes.length) { event.preventDefault(); resultList.current?.querySelector<HTMLButtonElement>("[data-session-id]")?.focus(); } }} />{draft ? <button className="knowledge-clear" type="button" aria-label={t("knowledgeClear")} onClick={clearSearch}><X size={15} /></button> : null}<button className="knowledge-submit" type="submit">{t("knowledgeSearchSubmit")}<kbd>↵</kbd></button></form>
         <details className="knowledge-advanced-search"><summary><span className="knowledge-search-tip">{t("knowledgePlainSearchHelp")}</span><span className="knowledge-filter-label"><SlidersHorizontal size={11} />{t("knowledgeQueryHelp")}<ChevronDown size={10} /></span></summary><div className="knowledge-query-help"><p>{t("knowledgeLiveQuerySyntax")}</p><p>{t("knowledgeNavigateHint")}</p><div>{["role:user", "tool:exec_command", "skill:proxy-debugger predicate:mention", "in:knowledge kind:candidate", "in:contexts context-scope:actual_input"].map(value => <button type="button" key={value} onClick={() => submitSearch(value === "role:user" ? `${draft.replace(/(?:^|\s)role:\S+/g, "").trim()} role:user` : value)}><code>{value}</code></button>)}</div></div></details>
         {searching ? <div className="knowledge-search-status" role="status"><LoaderCircle size={15} className="knowledge-spinner" /><span>{t("knowledgeSearching")}<time>{elapsed.toFixed(1)}s</time></span><button type="button" className="knowledge-text-button" onClick={cancelSearch}>{t("knowledgeSearchCancel")}</button></div> : null}
         {episodes.length ? <div className="knowledge-section-heading knowledge-list-heading"><span>{query ? formatCopy(t("knowledgeQueryResults"), { query }) : t("knowledgeBrowseExperiences")}</span><span role="status">{formatCopy(t("knowledgeDisplayedCount"), { count: episodes.length })}{elapsed > 0 ? ` · ${elapsed.toFixed(1)}s` : ""}</span></div> : null}
@@ -334,13 +337,12 @@ export function KnowledgeView({ t, surfaceVisible }: { t: (key: string) => strin
         {result && !episodes.length && !busy.query && !indexPending ? <div className="knowledge-empty"><strong>{t("knowledgeNoMatches")}</strong><p>{t("knowledgeEmptyLive")}</p></div> : null}
         {result?.next ? <button className="knowledge-more-results" type="button" disabled={busy.query} onClick={() => void nextPage()}>{t("knowledgeMoreResults")}<ChevronRight size={14} /></button> : null}
         {indexPending ? <p className="knowledge-index-progress" role="status">{result?.coverage.gaps.includes("index_storage_pending") ? t("knowledgeStoragePending") : result?.coverage.index ? formatCopy(t(searchIndexPending ? "knowledgeIndexProgress" : "knowledgeDecodeProgress"), { ready: searchIndexPending ? result.coverage.index.searchable_sources : result.coverage.index.decoded_sources, known: result.coverage.index.known_sources }) : t("knowledgeIndexPending")}</p> : null}
-      </>}
     </>}
-    {pending && (episode || Boolean(access?.enabled && access.authorized && !searching)) ? <p className="knowledge-gap" role="status">{t("knowledgeLoading")}</p> : null}
-    {error ? <div className="knowledge-search-error" role="alert"><strong>{t(errorKeys[error] ?? "knowledgeReadError")}</strong>{error === "query_timeout" ? <p>{t("knowledgeSearchTimeoutHelp")}</p> : null}<button type="button" className="knowledge-retry" onClick={() => { if (episode) { back(); setRevision(value => value + 1); } else submitSearch(query); }}>{t("knowledgeRetry")}</button></div> : null}
+    {pending && (episode || !searching) ? <p className="knowledge-gap" role="status">{t("knowledgeLoading")}</p> : null}
+    {error ? <div className="knowledge-search-error" role="alert"><strong>{t(FAILURE_KEYS[error] ?? "knowledgeReadError")}</strong>{error === "query_timeout" ? <p>{t("knowledgeSearchTimeoutHelp")}</p> : null}<button type="button" className="knowledge-retry" onClick={() => { if (episode) { back(); setRevision(value => value + 1); } else submitSearch(query); }}>{t("knowledgeRetry")}</button></div> : null}
     {episode ? <CoverageNotice coverage={episode.session?.coverage || result?.coverage} t={t} /> : <div className="knowledge-audit-band">
       <CoverageNotice coverage={result?.coverage} t={t} />
-      {access?.enabled && access.authorized ? <details className="knowledge-settings"><summary>{t("knowledgeSearchSettings")}</summary><button type="button" className="knowledge-text-button" onClick={() => void setEnabled(false)} disabled={pending}>{t("knowledgeDisable")}</button></details> : null}
+      <details className="knowledge-settings"><summary>{t("knowledgeSearchSettings")}</summary><button type="button" className="knowledge-text-button" onClick={disable} disabled={pending}>{t("knowledgeDisable")}</button></details>
     </div>}
   </div>;
 }

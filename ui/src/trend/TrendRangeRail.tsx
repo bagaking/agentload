@@ -15,9 +15,6 @@ export function activeTrendRanges(snapshot: TrendRangeSnapshot): TrendRange[] {
   return TREND_RANGES.filter((range) => Boolean(trendWindowForRange(snapshot.trends, range) || trendWindowForRange(snapshot.realtime_trends, range) || trendWindowForRange(snapshot.throughput_trends, range)));
 }
 
-// The history span belongs to whichever trend tab is open, not to one lane, so
-// it lives here rather than inside the lazily loaded chart suite — the footer
-// needs it before that chunk has arrived.
 export function TrendRangeRail({
   label,
   range,

@@ -1,30 +1,59 @@
 import type { RoleCounts } from "../types/app";
-import type { CurrentMetrics, LiveSession, LiveTokenRateSample, LiveTokenRateState, Snapshot, SnapshotSummary } from "../types/snapshot";
+import type { CurrentMetrics, LiveSession, LiveTokenRateSample, LiveTokenRateState, ProjectSnapshot, Snapshot, SnapshotSummary } from "../types/snapshot";
 import type { TrendLane, TrendPoint, TrendThroughputProjectSample } from "../trend/types";
 
 export type SessionRole = "main" | "subagent" | "unknown";
 export type ProcessResourceTotals = { cpu: number; memory: number };
 
 export function normalizedLiveTokenRateState(sample?: LiveTokenRateSample): LiveTokenRateState {
-  const state = String(sample?.state || "no_data").trim().toLowerCase();
+  return rateState(sample?.state);
+}
+
+function rateState(state?: string): LiveTokenRateState {
   if (state === "live" || state === "zero" || state === "stale" || state === "unavailable") return state;
   return "no_data";
 }
 
 export function liveTokenRateValue(sample?: LiveTokenRateSample): number | null {
-  const state = normalizedLiveTokenRateState(sample);
-  const value = sample?.output_tokens_per_second;
+  return measuredRate(normalizedLiveTokenRateState(sample), sample?.output_tokens_per_second);
+}
+
+function measuredRate(state: LiveTokenRateState | null, value?: number | null): number | null {
   if ((state !== "live" && state !== "zero") || typeof value !== "number" || !Number.isFinite(value) || value < 0) return null;
   return value;
 }
 
-export function projectLiveTokenRateValue(sample: LiveTokenRateSample | undefined, project?: string): number | null {
+// Agents whose transcripts record output tokens, per the registry's capability
+// matrix. Throughput can only be measured for their sessions.
+export function tokenEvidenceAgents(snapshot?: Snapshot | null): ReadonlySet<string> {
+  return new Set((snapshot?.capability_matrix ?? [])
+    .filter((row) => row.output_usage === "supported")
+    .map((row) => String(row.agent || "").trim().toLowerCase())
+    .filter(Boolean));
+}
+
+// A project missing from the sample measured zero only when one of its agents
+// records tokens at all; otherwise its throughput is unavailable, not zero.
+export function projectLiveTokenRateValue(sample: LiveTokenRateSample | undefined, project: ProjectSnapshot, tokenAgents: ReadonlySet<string>): number | null {
   if (liveTokenRateValue(sample) === null || !Array.isArray(sample?.projects)) return null;
-  const key = String(project || "unassigned").trim() || "unassigned";
+  const key = String(project.project || "unassigned").trim() || "unassigned";
   const item = sample.projects.find((candidate) => String(candidate.project || "unassigned").trim() === key);
-  if (!item) return 0;
+  // A partial window has no evidence of zero for a missing project.
+  if (!item && sample.coverage === "partial") return null;
+  if (!item) return (project.tools ?? []).some((tool) => tokenAgents.has(String(tool.tool || "").trim().toLowerCase())) ? 0 : null;
   const value = item.output_tokens_per_second;
   return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null;
+}
+
+// Agents moving right now whose transcripts record no output tokens, such as
+// Cursor: their work is real but outside what throughput measures.
+export function untrackedMovingAgents(snapshot: Snapshot | null | undefined, tokenAgents: ReadonlySet<string>): string[] {
+  const agents = new Set<string>();
+  for (const session of snapshot?.live_sessions ?? []) {
+    const tool = String(session.tool || "").trim().toLowerCase();
+    if (tool && sessionHasRecentMovement(session) && !tokenAgents.has(tool)) agents.add(tool);
+  }
+  return [...agents].sort();
 }
 
 export function normalizedRole(role?: string): SessionRole {
@@ -39,13 +68,7 @@ export function sessionHasRecentMovement(session: LiveSession): boolean {
 }
 
 export function sessionNeedsHumanReview(session: LiveSession): boolean {
-  // Backend needs_review is the source of truth; the heuristic below only
-  // covers snapshots from older backends that predate the field.
-  if (typeof session.needs_review === "boolean") return session.needs_review;
-  const freshness = String(session.freshness || "").trim().toLowerCase();
-  if (normalizedRole(session.session_role) !== "main") return false;
-  if (sessionHasRecentMovement(session)) return false;
-  return freshness === "idle";
+  return session.needs_review === true;
 }
 
 export function snapshotHumanReviewSessions(snapshot?: Snapshot | null): LiveSession[] {
@@ -95,32 +118,13 @@ export function projectRoleCounts(project: { main_agent_sessions?: number; subag
     activeUnknown: 0,
     activeTotal: project.active_burst_count ?? 0,
   };
-  if (!sessions.length) return counts;
-
-  sessions.forEach((session) => {
+  for (const session of sessions) {
+    if (!sessionHasRecentMovement(session)) continue;
     const role = normalizedRole(session.session_role);
-    if (sessionHasRecentMovement(session)) {
-      if (role === "main") counts.activeMain++;
-      else if (role === "subagent") counts.activeSub++;
-      else counts.activeUnknown++;
-    }
-  });
-
-  const activeTotal = projectRecentMovementCount(project);
-  const activeKnown = counts.activeMain + counts.activeSub + counts.activeUnknown;
-  if (activeKnown < activeTotal) {
-    counts.activeUnknown += activeTotal - activeKnown;
-  } else if (activeKnown > activeTotal) {
-    let overflow = activeKnown - activeTotal;
-    const trimUnknown = Math.min(counts.activeUnknown, overflow);
-    counts.activeUnknown -= trimUnknown;
-    overflow -= trimUnknown;
-    const trimSub = Math.min(counts.activeSub, overflow);
-    counts.activeSub -= trimSub;
-    overflow -= trimSub;
-    counts.activeMain = Math.max(0, counts.activeMain - overflow);
+    if (role === "main") counts.activeMain++;
+    else if (role === "subagent") counts.activeSub++;
+    else counts.activeUnknown++;
   }
-  counts.activeTotal = activeTotal;
   return counts;
 }
 
@@ -157,13 +161,15 @@ export function summaryMappingCoveragePct(summary?: SnapshotSummary): number {
 }
 
 export function projectProcessResources(snapshot: Snapshot, sessions: LiveSession[]): ProcessResourceTotals {
-  const sessionKeys = new Set(sessions.map((session) => `${session.tool || ""}\x00${session.session_id || ""}`));
-  const sessionIDs = new Set(sessions.map((session) => session.session_id || "").filter(Boolean));
+  const sessionKeys = new Set(sessions.filter(session => session.session_id)
+    .map(session => `${session.tool}\x00${session.session_id}`));
   let cpu = 0;
   let memory = 0;
   for (const process of snapshot.live_processes ?? []) {
-    const matched = (process.mapped_session_evidence ?? []).some((evidence) => sessionKeys.has(`${evidence.tool || process.tool || ""}\x00${evidence.session_id || ""}`))
-      || (process.session_ids ?? []).some((id) => sessionIDs.has(id));
+    // One PID may have many mappings. Count the row once and match by tool
+    // as well as native ID, just as the observer does.
+    const matched = process.mapped_session_evidence?.some(evidence =>
+      sessionKeys.has(`${evidence.tool}\x00${evidence.session_id}`));
     if (!matched) continue;
     cpu += process.cpu_percent ?? 0;
     memory += process.memory_bytes ?? 0;
@@ -181,17 +187,11 @@ export function trendPrimaryValue(lane: TrendLane, point: TrendPoint): number | 
 }
 
 export function trendOutputThroughputValue(point: TrendPoint): number | null {
-  const state = trendOutputThroughputState(point);
-  const value = point.output_tokens_per_second;
-  if ((state !== "live" && state !== "zero") || typeof value !== "number" || !Number.isFinite(value) || value < 0) return null;
-  return value;
+  return measuredRate(trendOutputThroughputState(point), point.output_tokens_per_second);
 }
 
 export function trendOutputThroughputState(point: TrendPoint): LiveTokenRateState | null {
-  if (!point.throughput_sampled) return null;
-  const state = String(point.output_token_throughput_state || "no_data").trim().toLowerCase();
-  if (state === "live" || state === "zero" || state === "stale" || state === "unavailable") return state;
-  return "no_data";
+  return point.throughput_sampled ? rateState(point.output_token_throughput_state) : null;
 }
 
 export function trendOutputThroughputActiveSessions(point: TrendPoint): number | null {

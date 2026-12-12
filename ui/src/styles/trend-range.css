@@ -1,0 +1,87 @@
+/* History span, directly under the chart's time axis on the two trend tabs.
+   One highlight slides between the items instead of each growing its own
+   background — the cursor appears to carry the plate with it, and it settles
+   on the selected item when the pointer leaves. --slot is the item width, so
+   the rules below only have to say which index to sit on. */
+body[data-view="popover"] .trend-range-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 4px 0 2px;
+}
+
+body[data-view="popover"] .trend-range-row > span {
+  color: var(--console-text-faint);
+  font-size: 10.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+body[data-view="popover"] .trend-range-row .trend-range-switch {
+  --slot: 34px;
+  position: relative;
+  display: flex;
+  gap: 0;
+  min-height: 0;
+  padding: 2px;
+  border: 0;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--console-material-2) 46%, transparent);
+}
+
+body[data-view="popover"] .trend-range-row .trend-range-switch::before {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  z-index: 0;
+  width: var(--slot);
+  height: calc(100% - 4px);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--accent) 24%, var(--console-material-2));
+  transition: transform .22s cubic-bezier(.22, .61, .36, 1), background .18s ease;
+}
+
+body[data-view="popover"] .trend-range-row .trend-range-switch button {
+  position: relative;
+  z-index: 1;
+  width: var(--slot);
+  min-width: 0;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--console-text-faint);
+  font: 700 10.5px/1 var(--font-mono);
+  transition: color .16s ease;
+}
+
+body[data-view="popover"] .trend-range-row .trend-range-switch button[aria-pressed="true"],
+body[data-view="popover"] .trend-range-row .trend-range-switch button:hover:not(:disabled) {
+  color: var(--fg);
+}
+
+body[data-view="popover"] .trend-range-row .trend-range-switch button:disabled {
+  opacity: .3;
+  cursor: default;
+}
+
+/* Resting position: the selected item. */
+body[data-view="popover"] .trend-range-row .trend-range-switch:has(button:nth-child(1)[aria-pressed="true"])::before { transform: translateX(0); }
+body[data-view="popover"] .trend-range-row .trend-range-switch:has(button:nth-child(2)[aria-pressed="true"])::before { transform: translateX(var(--slot)); }
+body[data-view="popover"] .trend-range-row .trend-range-switch:has(button:nth-child(3)[aria-pressed="true"])::before { transform: translateX(calc(var(--slot) * 2)); }
+body[data-view="popover"] .trend-range-row .trend-range-switch:has(button:nth-child(4)[aria-pressed="true"])::before { transform: translateX(calc(var(--slot) * 3)); }
+body[data-view="popover"] .trend-range-row .trend-range-switch:has(button:nth-child(5)[aria-pressed="true"])::before { transform: translateX(calc(var(--slot) * 4)); }
+
+/* Hover wins over the resting position, so the plate follows the cursor. */
+body[data-view="popover"] .trend-range-row .trend-range-switch:has(button:nth-child(1):hover:not(:disabled))::before { transform: translateX(0); }
+body[data-view="popover"] .trend-range-row .trend-range-switch:has(button:nth-child(2):hover:not(:disabled))::before { transform: translateX(var(--slot)); }
+body[data-view="popover"] .trend-range-row .trend-range-switch:has(button:nth-child(3):hover:not(:disabled))::before { transform: translateX(calc(var(--slot) * 2)); }
+body[data-view="popover"] .trend-range-row .trend-range-switch:has(button:nth-child(4):hover:not(:disabled))::before { transform: translateX(calc(var(--slot) * 3)); }
+body[data-view="popover"] .trend-range-row .trend-range-switch:has(button:nth-child(5):hover:not(:disabled))::before { transform: translateX(calc(var(--slot) * 4)); }
+
+@media (prefers-reduced-motion: reduce) {
+  body[data-view="popover"] .trend-range-row .trend-range-switch::before { transition: none; }
+}

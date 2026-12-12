@@ -1,0 +1,373 @@
+/* Strict metric hierarchy: workload first, raw PID pressure as diagnostics. */
+
+body[data-view="dashboard"] .dash-support-cell.mapping strong,
+body[data-view="dashboard"] .dash-support-cell.mapping > span,
+.calibration-row.mapping .calibration-row-head span,
+.calibration-row.mapping .calibration-row-head strong {
+  color: var(--run);
+}
+
+body[data-view="dashboard"] .dash-process-diagnostic {
+  display: grid;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  color: var(--console-text-soft);
+  background:
+    linear-gradient(90deg, color-mix(in srgb, var(--run) 9%, transparent), transparent 48%),
+    color-mix(in srgb, var(--console-material-2) 38%, transparent);
+  border-top: 1px solid color-mix(in srgb, var(--console-line-soft) 86%, transparent);
+}
+
+body[data-view="dashboard"] .dash-process-diagnostic {
+  grid-template-columns: auto auto minmax(0, 1fr) minmax(68px, .18fr);
+  min-height: 26px;
+  padding: 5px 7px 6px;
+}
+
+body[data-view="dashboard"] .dash-process-diagnostic span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  color: color-mix(in srgb, var(--run) 86%, var(--fg-muted));
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 780;
+  letter-spacing: .045em;
+  line-height: 1;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+body[data-view="dashboard"] .dash-process-diagnostic strong {
+  color: var(--run);
+  font-family: var(--font-mono);
+  font-size: 15px;
+  font-weight: 840;
+  line-height: 1;
+}
+
+body[data-view="dashboard"] .dash-process-diagnostic em {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--console-text-faint);
+  font-size: 10px;
+  font-style: normal;
+  line-height: 1.1;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+body[data-view="dashboard"] .dash-process-diagnostic i {
+  display: block;
+  height: 3px;
+  overflow: hidden;
+  border-radius: 99px;
+  background: color-mix(in srgb, var(--run) 12%, var(--console-line-soft));
+}
+
+body[data-view="dashboard"] .dash-process-diagnostic i b {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--run);
+}
+
+.calibration-row.process-diagnostic {
+  color: var(--run);
+  opacity: .82;
+}
+
+.calibration-row.process-diagnostic p {
+  color: var(--console-text-faint);
+}
+
+body[data-view="dashboard"] .dashboard-masthead {
+  grid-template-columns: minmax(0, 1fr) minmax(320px, .5fr);
+  min-height: 70px;
+  padding: 10px 16px 11px;
+}
+
+body[data-view="dashboard"] .dashboard-masthead h1 {
+  margin: 6px 0 2px;
+  font-size: 27px;
+}
+
+body[data-view="dashboard"] .dashboard-masthead-meta {
+  gap: 8px;
+}
+
+body[data-view="dashboard"] .dashboard-masthead-meta span {
+  padding-top: 5px;
+}
+
+body[data-view="dashboard"] .dash-front-band {
+  grid-template-columns: minmax(0, 1.25fr) minmax(260px, .75fr);
+}
+
+body[data-view="dashboard"] .dash-field-index {
+  gap: 6px;
+}
+
+body[data-view="dashboard"] .dash-support-cell {
+  min-height: 92px;
+}
+
+body[data-view="dashboard"] .dash-support-cell strong {
+  font-size: 32px;
+}
+
+body[data-view="popover"] .popover-current-surface,
+body[data-view="popover"] .popover-instrument {
+  max-width: 100%;
+  overflow-x: hidden;
+}
+
+:root[data-theme="light"] body {
+  background:
+    linear-gradient(180deg, rgba(42, 91, 126, .035), transparent 38%),
+    linear-gradient(180deg, #f8fafb, #eef4f6);
+}
+
+:root[data-theme="light"] body[data-view="dashboard"] .dash-front-band,
+:root[data-theme="light"] body[data-view="dashboard"] .dash-atlas-band,
+:root[data-theme="light"] body[data-view="dashboard"] .dash-ledger-band,
+:root[data-theme="light"] body[data-view="dashboard"] .trend-suite.dashboard {
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, .70), rgba(255, 255, 255, .34)),
+    color-mix(in srgb, var(--console-material) 88%, transparent);
+  border-top-color: color-mix(in srgb, var(--border) 82%, transparent);
+  border-bottom-color: color-mix(in srgb, var(--border-soft) 88%, transparent);
+}
+
+:root[data-theme="light"] body[data-view="popover"] .popover-current-surface,
+:root[data-theme="light"] body[data-view="popover"] .popover-project-table,
+:root[data-theme="light"] body[data-view="popover"] .trend-suite {
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, .70), rgba(255, 255, 255, .28)),
+    color-mix(in srgb, var(--console-material) 84%, transparent);
+}
+
+:root[data-theme="light"] body[data-view="dashboard"] .dash-support-cell,
+:root[data-theme="light"] body[data-view="dashboard"] .readout,
+:root[data-theme="light"] body[data-view="dashboard"] .confidence-grid span {
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, .68), rgba(255, 255, 255, .34)),
+    color-mix(in srgb, var(--surface-2) 76%, transparent);
+}
+
+:root[data-theme="light"] body[data-view="dashboard"] .dash-process-diagnostic {
+  background:
+    linear-gradient(90deg, color-mix(in srgb, var(--run) 10%, transparent), transparent 54%),
+    rgba(255, 255, 255, .52);
+}
+
+:root[data-theme="light"] .project-heatmap-tile {
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .58);
+}
+
+body[data-view="popover"] .popover-view-panel.system:not([hidden]) {
+  display: block;
+}
+
+body[data-view="popover"] .system-shell {
+  display: grid;
+
+}
+
+body[data-view="popover"] .system-headline {
+  display: flex;
+  align-items: end;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
+}
+
+body[data-view="popover"] .system-headline h2 {
+  margin: 1px 0 0;
+  color: var(--fg);
+  font-size: 13px;
+  font-weight: 760;
+  letter-spacing: .01em;
+  line-height: 1.08;
+}
+
+body[data-view="popover"] .system-headline > span {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--console-text-faint);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+body[data-view="popover"] .system-resource-deck {
+  display: grid;
+
+}
+
+body[data-view="popover"] .system-resource-note {
+  grid-column: 1 / -1;
+  margin: 0;
+  padding: 7px 9px;
+  color: var(--console-text-faint);
+  font-size: 10px;
+}
+
+body[data-view="popover"] .system-shell .popover-process-panel {
+  padding: 0;
+  border-top: 0;
+}
+
+body[data-view="popover"] .system-shell .popover-process-list {
+  max-height: none;
+}
+
+body[data-view="popover"] .trend-suite.compact {
+  grid-template-rows: auto auto auto;
+  gap: 9px;
+}
+
+body[data-view="popover"] .trend-suite.compact .trend-duo {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+body[data-view="popover"] .trend-suite.compact .project-heatmap {
+  gap: 6px;
+}
+
+body[data-view="popover"] .trend-suite.compact .project-heatmap-map {
+  height: 156px;
+}
+
+body[data-view="popover"] .trend-suite.compact .project-heatmap-tile {
+  padding: 7px 8px;
+}
+
+body[data-view="popover"] .trend-suite.compact .project-heatmap-label {
+  font-size: 10px;
+}
+
+body[data-view="popover"] .trend-suite.compact .project-heatmap-tile b {
+  font-size: 16px;
+}
+
+body[data-view="popover"] .system-resource-deck {
+  grid-template-columns: minmax(0, .95fr) minmax(0, 1.05fr);
+}
+
+body[data-view="popover"] .popover-process-head {
+  grid-template-columns: 14px 16px minmax(72px, 1fr) minmax(76px, .9fr) auto minmax(86px, auto);
+}
+
+body[data-view="popover"] .system-shell .popover-process-head {
+  grid-template-columns: 14px 20px minmax(0, 1fr);
+  grid-template-rows: auto auto;
+  align-items: start;
+  min-height: 48px;
+  gap: 3px 8px;
+  padding: 7px 0;
+}
+
+body[data-view="popover"] .system-shell .popover-process-head > svg:first-child {
+  grid-column: 1;
+  grid-row: 1 / span 2;
+  margin-top: 3px;
+}
+
+body[data-view="popover"] .system-shell .popover-process-head > .tool-icon,
+body[data-view="popover"] .system-shell .popover-process-head > .tool-fallback {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  margin-top: 1px;
+}
+
+body[data-view="popover"] .system-shell .popover-process-mainline {
+  display: grid;
+  grid-column: 3;
+  grid-row: 1;
+  grid-template-columns: minmax(82px, .38fr) minmax(0, 1fr);
+  align-items: baseline;
+  gap: 10px;
+  min-width: 0;
+  overflow: visible;
+  text-overflow: clip;
+  white-space: normal;
+}
+
+body[data-view="popover"] .system-shell .popover-process-mainline strong,
+body[data-view="popover"] .system-shell .popover-process-mainline b {
+  min-width: 0;
+  overflow: visible;
+  text-overflow: clip;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+body[data-view="popover"] .system-shell .popover-process-mainline strong {
+  color: var(--fg);
+  font-size: 11.5px;
+  font-weight: 800;
+  line-height: 1.12;
+}
+
+body[data-view="popover"] .system-shell .popover-process-mainline b {
+  font-size: 10.4px;
+  font-weight: 760;
+  line-height: 1.12;
+}
+
+body[data-view="popover"] .system-shell .popover-process-card {
+  border-bottom-color: color-mix(in srgb, var(--console-line-soft) 86%, transparent);
+}
+
+body[data-view="popover"] .system-shell,
+body[data-view="popover"] .trend-suite.compact .trend-lane.activity-process {
+  --pressure: #8fa8ff;
+  --pressure-strong: #c5d2ff;
+  --pressure-soft: rgba(143, 168, 255, .14);
+  --pressure-line: rgba(143, 168, 255, .34);
+  --system-warm: #d7ba77;
+}
+
+:root[data-theme="light"] body[data-view="popover"] .system-shell,
+:root[data-theme="light"] body[data-view="popover"] .trend-suite.compact .trend-lane.activity-process {
+  --pressure: #5577d8;
+  --pressure-strong: #315ec7;
+  --pressure-soft: rgba(85, 119, 216, .10);
+  --pressure-line: rgba(85, 119, 216, .24);
+  --system-warm: #9b7b34;
+}
+
+body[data-view="popover"] .system-shell .popover-process-mainline b {
+  color: color-mix(in srgb, var(--pressure-strong) 72%, var(--fg));
+}
+
+body[data-view="popover"] .system-shell {
+  gap: 8px;
+  padding: 8px 10px 9px 16px;
+}
+
+body[data-view="popover"] .system-resource-deck {
+  gap: 1px;
+  overflow: hidden;
+  border: 0;
+  border-radius: 3px;
+  background:
+    linear-gradient(145deg, color-mix(in srgb, var(--accent) 7%, transparent), transparent 42%),
+    linear-gradient(180deg, color-mix(in srgb, var(--console-material) 72%, transparent), color-mix(in srgb, var(--console-material-2) 44%, transparent));
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--accent) 9%, transparent),
+    0 10px 26px color-mix(in srgb, black 11%, transparent);
+}
+
+:root[data-theme="light"] body[data-view="popover"] .system-resource-deck {
+  background:
+    linear-gradient(145deg, rgba(74, 111, 203, .055), transparent 42%),
+    linear-gradient(180deg, rgba(255, 255, 255, .82), rgba(245, 250, 253, .62));
+  box-shadow:
+    inset 0 0 0 1px rgba(78, 112, 174, .10),
+    0 10px 24px rgba(56, 77, 116, .08);
+}

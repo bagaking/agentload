@@ -462,7 +462,9 @@ body[data-view="popover"] .diagnostics-shell {
   display: inline-flex;
   align-items: center;
   gap: 7px;
+  flex: none;
   min-width: 0;
+  white-space: nowrap;
   color: var(--fg);
   font-size: 11.6px;
   font-weight: 780;
@@ -480,6 +482,13 @@ body[data-view="popover"] .diagnostics-shell {
   font-size: 8.8px;
   font-style: normal;
   white-space: nowrap;
+}
+
+.diagnostic-plane-head em {
+  min-width: 0;
+  white-space: normal;
+  text-align: right;
+  line-height: 1.35;
 }
 
 .diagnostic-priority-plane {

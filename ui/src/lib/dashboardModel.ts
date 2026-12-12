@@ -1,4 +1,4 @@
-import { freshnessLabel, normalizedRole, orderedProjects, roleLabel } from "./activityModel";
+import { freshnessLabel, normalizedRole, orderedProjects, sessionIdentity, roleLabel } from "./activityModel";
 import { formatAge, formatCPU, formatCopy, formatMemory, formatPct, safeID, shortID, type Translate } from "./format";
 import { currentHasAnyMetric, currentHasRecentMovement, currentKnownSessionCount, currentProcessPressureCount, currentRecentMovementCount, projectHasRecentMovement, projectKnownSessionCount, projectProcessPressureCount, projectRecentMovementCount, sessionHasRecentMovement, summaryMappedProcessCount, summaryMappingCoveragePct, summaryUnmappedProcessCount } from "./metricSemantics";
 import type { RailItem, RailTab } from "../types/app";
@@ -23,7 +23,7 @@ export function buildRailItems(t: Translate, snapshot: Snapshot | null, tab: Rai
     }));
   } else if (tab === "sessions") {
     items = (snapshot.live_sessions ?? []).map((session) => ({
-      id: safeID(session.session_id),
+      id: sessionIdentity(session),
       type: "session",
       kind: "query",
       title: session.project || shortID(session.session_id) || t("session"),

@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { ArrowUpRight, ChevronDown } from "lucide-react";
-import { evidenceLabel } from "./knowledgeLabels";
+import { evidenceLabel, omissionLabel } from "./knowledgeLabels";
 import type { TrajectoryEvent } from "./trajectoryApi";
 import { formatCopy } from "../lib/format";
 
@@ -60,7 +60,7 @@ function EvidenceStep({ event, index, focus, preview, words, showRefs, rawPendin
         {t(expanded ? "collapseDetails" : "expandDetails")}<ChevronDown size={11} />
       </button> : null}
       <button type="button" className="knowledge-text-button knowledge-raw-button" disabled={rawPending} onClick={() => onReadRaw(event.id)}>{t("knowledgeRaw")}<ArrowUpRight size={10} /></button>
-      {event.omissions?.length ? <span className="knowledge-step-omission" title={event.omissions.join(" · ")}>{t("knowledgeExcerptOmitted")}</span> : null}
+      {event.omissions?.length ? <span className="knowledge-step-omission" title={event.omissions.map(item => omissionLabel(item, t)).join("\n")}>{t("knowledgeExcerptOmitted")}</span> : null}
     </div>
     {showRefs ? <small className="knowledge-step-refs">
       {event.actor.kind === "unknown" ? t("knowledgeActorUnknown") : evidenceLabel(event.actor.kind, t)}{"\n"}

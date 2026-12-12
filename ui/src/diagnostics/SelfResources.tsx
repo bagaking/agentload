@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { Cpu } from "lucide-react";
 import { formatCPU, formatMemory, type Translate } from "../lib/format";
 import type { SelfResourceSnapshot } from "../types/snapshot";
