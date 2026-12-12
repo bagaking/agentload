@@ -1,21 +1,25 @@
 package main
 
 import (
-	"agentload/internal/snapshot"
 	"bufio"
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
+	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
 	"time"
+
+	"agentload/internal/snapshot"
+
+	_ "modernc.org/sqlite"
 )
 
 // Layouts are relative to configured homes; credentials, caches and unrelated
@@ -216,10 +220,7 @@ func (p extraTranscriptParser) ParseSessions(ctx context.Context, file snapshot.
 		return nil, err
 	}
 	if isAgentDatabase(file) {
-		if file.Tool == "hermes" {
-			return parseHermesDatabaseSessions(ctx, file.Path)
-		}
-		return parseOpenCodeDatabaseSessions(ctx, file.Path)
+		return parseDatabaseSessions(ctx, file)
 	}
 	trace, err := parseExtraTraceContext(ctx, p.kind, file)
 	if trace == nil {
@@ -228,8 +229,32 @@ func (p extraTranscriptParser) ParseSessions(ctx context.Context, file snapshot.
 	return []*snapshot.SessionTrace{trace}, err
 }
 
-func parseHermesDatabaseSessions(ctx context.Context, path string) ([]*snapshot.SessionTrace, error) {
-	columns, err := sqliteTableColumns(ctx, path, "sessions")
+// Read schema, sessions and usage from one snapshot, including any committed
+// WAL frames. A read-only URI also prevents creating a missing evidence file.
+func parseDatabaseSessions(ctx context.Context, file snapshot.TranscriptFile) ([]*snapshot.SessionTrace, error) {
+	path, err := filepath.Abs(file.Path)
+	if err != nil {
+		return nil, err
+	}
+	uri := url.URL{Scheme: "file", Path: path, RawQuery: "mode=ro&_pragma=busy_timeout(200)"}
+	db, err := sql.Open("sqlite", uri.String())
+	if err != nil {
+		return nil, err
+	}
+	defer db.Close()
+	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	if file.Tool == "hermes" {
+		return parseHermesDatabaseSessions(ctx, tx, file.Path)
+	}
+	return parseOpenCodeDatabaseSessions(ctx, tx, file.Path)
+}
+
+func parseHermesDatabaseSessions(ctx context.Context, tx *sql.Tx, path string) ([]*snapshot.SessionTrace, error) {
+	columns, err := sqliteTableColumns(ctx, tx, "sessions")
 	if err != nil {
 		return nil, err
 	}
@@ -247,7 +272,7 @@ func parseHermesDatabaseSessions(ctx context.Context, path string) ([]*snapshot.
 		selectColumns = append(selectColumns, "parent_session_id")
 	}
 	query := fmt.Sprintf("SELECT %s FROM sessions WHERE started_at > 0 ORDER BY started_at DESC", strings.Join(selectColumns, ", "))
-	rows, err := readSQLiteRows(ctx, path, query)
+	rows, err := readSQLiteRows(ctx, tx, query)
 	if err != nil || len(rows) == 0 {
 		return nil, err
 	}
@@ -255,7 +280,7 @@ func parseHermesDatabaseSessions(ctx context.Context, path string) ([]*snapshot.
 	for _, row := range rows {
 		byID[row["id"]] = hermesTraceFromRow(path, row)
 	}
-	events, err := readSQLiteRows(ctx, path, `SELECT session_id, timestamp FROM messages WHERE role IN ('user', 'assistant', 'tool') AND timestamp > 0 ORDER BY timestamp`)
+	events, err := readSQLiteRows(ctx, tx, `SELECT session_id, timestamp FROM messages WHERE role IN ('user', 'assistant', 'tool') AND timestamp > 0 ORDER BY timestamp`)
 	if err != nil && !strings.Contains(strings.ToLower(err.Error()), "no such table") {
 		return nil, err
 	}
@@ -270,47 +295,39 @@ func parseHermesDatabaseSessions(ctx context.Context, path string) ([]*snapshot.
 	// attribution over the session aggregate when available; otherwise a
 	// resume can pin all tokens to the original session start and hide the day
 	// and model where the work actually happened.
-	if usageColumns, usageErr := sqliteTableColumns(ctx, path, "session_model_usage"); usageErr == nil && len(usageColumns) > 0 {
-		usageSelect := []string{"session_id", "input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens", "reasoning_tokens", "first_seen", "last_seen"}
-		if usageColumns["model"] {
-			usageSelect = append(usageSelect, "model")
-		}
-		usageRows, queryErr := readSQLiteRows(ctx, path, "SELECT "+strings.Join(usageSelect, ", ")+" FROM session_model_usage")
-		if queryErr == nil {
-			usageBySession := map[string]snapshot.TokenUsage{}
-			modelUsageBySession := map[string]snapshot.ModelTokenUsage{}
-			for _, row := range usageRows {
-				sid := row["session_id"]
-				if byID[sid] == nil {
-					continue
-				}
-				u := usageBySession[sid]
-				u.InputTokens += extraIntFromString(row["input_tokens"])
-				u.OutputTokens += extraIntFromString(row["output_tokens"])
-				u.CacheReadInputTokens += extraIntFromString(row["cache_read_tokens"])
-				u.CacheCreationInputTokens += extraIntFromString(row["cache_write_tokens"])
-				u.ReasoningOutputTokens += extraIntFromString(row["reasoning_tokens"])
-				usageBySession[sid] = u
-				if model := strings.TrimSpace(row["model"]); model != "" {
-					if modelUsageBySession[sid] == nil {
-						modelUsageBySession[sid] = snapshot.ModelTokenUsage{}
-					}
-					modelUsageBySession[sid].Add(model, u)
-				}
-				trace := byID[sid]
-				for _, key := range []string{"first_seen", "last_seen"} {
-					if at := extraTimeValue(row[key]); !at.IsZero() {
-						trace.EventTimes = append(trace.EventTimes, at)
-					}
-				}
+	usageColumns, err := sqliteTableColumns(ctx, tx, "session_model_usage")
+	if err != nil {
+		return nil, err
+	}
+	if len(usageColumns) > 0 {
+		usageSelect := []string{"session_id", "input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens", "reasoning_tokens"}
+		for _, name := range []string{"model", "first_seen", "last_seen"} {
+			if usageColumns[name] {
+				usageSelect = append(usageSelect, name)
 			}
-			for sid, usage := range usageBySession {
-				usage.ReasoningOutputTokens = min(usage.ReasoningOutputTokens, usage.OutputTokens)
-				usage.OutputTokens -= usage.ReasoningOutputTokens
-				usage.TotalTokens = usage.DerivedTotal() + usage.ReasoningOutputTokens
-				byID[sid].TokenUsage = usage
-				if modelUsage := modelUsageBySession[sid]; len(modelUsage) > 0 {
-					byID[sid].ModelUsage = modelUsage
+		}
+		usageRows, err := readSQLiteRows(ctx, tx, "SELECT "+strings.Join(usageSelect, ", ")+" FROM session_model_usage")
+		if err != nil {
+			return nil, err
+		}
+		attributed := make(map[string]bool)
+		for _, row := range usageRows {
+			sid := row["session_id"]
+			trace := byID[sid]
+			if trace == nil {
+				continue
+			}
+			if !attributed[sid] {
+				trace.TokenUsage = snapshot.TokenUsage{}
+				trace.ModelUsage = nil
+				attributed[sid] = true
+			}
+			usage := hermesRowUsage(row)
+			trace.TokenUsage.Add(usage)
+			trace.AddModelUsage(row["model"], usage)
+			for _, key := range []string{"first_seen", "last_seen"} {
+				if at := extraTimeValue(row[key]); !at.IsZero() {
+					trace.EventTimes = append(trace.EventTimes, at)
 				}
 			}
 		}
@@ -330,6 +347,20 @@ func finalizedExtraTraces(byID map[string]*snapshot.SessionTrace) []*snapshot.Se
 	return traces
 }
 
+func hermesRowUsage(row map[string]string) snapshot.TokenUsage {
+	u := snapshot.TokenUsage{
+		InputTokens:              extraIntFromString(row["input_tokens"]),
+		OutputTokens:             extraIntFromString(row["output_tokens"]),
+		CacheReadInputTokens:     extraIntFromString(row["cache_read_tokens"]),
+		CacheCreationInputTokens: extraIntFromString(row["cache_write_tokens"]),
+		ReasoningOutputTokens:    extraIntFromString(row["reasoning_tokens"]),
+	}
+	u.ReasoningOutputTokens = min(u.ReasoningOutputTokens, u.OutputTokens)
+	u.OutputTokens -= u.ReasoningOutputTokens
+	u.TotalTokens = u.DerivedTotal() + u.ReasoningOutputTokens
+	return u
+}
+
 func hermesTraceFromRow(path string, row map[string]string) *snapshot.SessionTrace {
 	trace := &snapshot.SessionTrace{Tool: "hermes", Path: path, SessionID: row["id"], IndependentlyRun: row["parent_session_id"] == ""}
 	if parent := row["parent_session_id"]; parent != "" {
@@ -338,17 +369,13 @@ func hermesTraceFromRow(path string, row map[string]string) *snapshot.SessionTra
 	if start := extraTimeValue(row["started_at"]); !start.IsZero() {
 		trace.EventTimes = append(trace.EventTimes, start)
 	}
-	trace.TokenUsage = snapshot.TokenUsage{InputTokens: extraIntFromString(row["input_tokens"]), OutputTokens: extraIntFromString(row["output_tokens"]), CacheReadInputTokens: extraIntFromString(row["cache_read_tokens"]), CacheCreationInputTokens: extraIntFromString(row["cache_write_tokens"]), ReasoningOutputTokens: extraIntFromString(row["reasoning_tokens"])}
-	trace.TokenUsage.ReasoningOutputTokens = min(trace.TokenUsage.ReasoningOutputTokens, trace.TokenUsage.OutputTokens)
-	trace.TokenUsage.OutputTokens -= trace.TokenUsage.ReasoningOutputTokens
-	trace.TokenUsage.TotalTokens = trace.TokenUsage.DerivedTotal() + trace.TokenUsage.ReasoningOutputTokens
+	trace.TokenUsage = hermesRowUsage(row)
 	trace.AddModelUsage(row["model"], trace.TokenUsage)
-	finalizeTrace(trace)
 	return trace
 }
 
-func sqliteTableColumns(ctx context.Context, path, table string) (map[string]bool, error) {
-	rows, err := readSQLiteRows(ctx, path, fmt.Sprintf("PRAGMA table_info(%s)", table))
+func sqliteTableColumns(ctx context.Context, tx *sql.Tx, table string) (map[string]bool, error) {
+	rows, err := readSQLiteRows(ctx, tx, fmt.Sprintf("PRAGMA table_info(%s)", table))
 	if err != nil {
 		return nil, err
 	}
@@ -372,8 +399,8 @@ func extraIntFromString(value string) int {
 
 // Current OpenCode uses one shared database; message tokens take precedence
 // over step-finish part tokens, which take precedence over session aggregates.
-func parseOpenCodeDatabaseSessions(ctx context.Context, path string) ([]*snapshot.SessionTrace, error) {
-	rows, err := readSQLiteRows(ctx, path, `SELECT id, session_id, time_created, data FROM message ORDER BY time_created, id`)
+func parseOpenCodeDatabaseSessions(ctx context.Context, tx *sql.Tx, path string) ([]*snapshot.SessionTrace, error) {
+	rows, err := readSQLiteRows(ctx, tx, `SELECT id, session_id, time_created, data FROM message ORDER BY time_created, id`)
 	if err != nil {
 		return nil, err
 	}
@@ -414,12 +441,12 @@ func parseOpenCodeDatabaseSessions(ctx context.Context, path string) ([]*snapsho
 			}
 		}
 	}
-	partColumns, err := sqliteTableColumns(ctx, path, "part")
+	partColumns, err := sqliteTableColumns(ctx, tx, "part")
 	if err != nil {
 		return nil, err
 	}
 	if len(partColumns) > 0 {
-		parts, err := readSQLiteRows(ctx, path, `SELECT message_id, data FROM part ORDER BY id`)
+		parts, err := readSQLiteRows(ctx, tx, `SELECT message_id, data FROM part ORDER BY id`)
 		if err != nil {
 			return nil, err
 		}
@@ -447,7 +474,7 @@ func parseOpenCodeDatabaseSessions(ctx context.Context, path string) ([]*snapsho
 			}
 		}
 	}
-	columns, err := sqliteTableColumns(ctx, path, "session")
+	columns, err := sqliteTableColumns(ctx, tx, "session")
 	if err != nil {
 		return nil, err
 	}
@@ -460,7 +487,7 @@ func parseOpenCodeDatabaseSessions(ctx context.Context, path string) ([]*snapsho
 			selectColumns = append(selectColumns, name)
 		}
 	}
-	sessions, err := readSQLiteRows(ctx, path, "SELECT "+strings.Join(selectColumns, ", ")+" FROM session")
+	sessions, err := readSQLiteRows(ctx, tx, "SELECT "+strings.Join(selectColumns, ", ")+" FROM session")
 	if err != nil {
 		return nil, err
 	}
@@ -486,39 +513,37 @@ func parseOpenCodeDatabaseSessions(ctx context.Context, path string) ([]*snapsho
 	return finalizedExtraTraces(byID), nil
 }
 
-func readSQLiteRows(ctx context.Context, path, query string) ([]map[string]string, error) {
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	data, err := exec.CommandContext(ctx, "/usr/bin/sqlite3", "-readonly", "-json", path, query).Output()
-	if ctx.Err() != nil {
-		return nil, ctx.Err()
-	}
+func readSQLiteRows(ctx context.Context, tx *sql.Tx, query string) ([]map[string]string, error) {
+	rows, err := tx.QueryContext(ctx, query)
 	if err != nil {
-		if exitErr, ok := err.(*exec.ExitError); ok {
-			return nil, fmt.Errorf("SQLite evidence query: %s", strings.TrimSpace(string(exitErr.Stderr)))
+		return nil, err
+	}
+	defer rows.Close()
+	names, err := rows.Columns()
+	if err != nil {
+		return nil, err
+	}
+	values := make([]sql.NullString, len(names))
+	dest := make([]any, len(names))
+	for i := range values {
+		dest[i] = &values[i]
+	}
+	var result []map[string]string
+	for rows.Next() {
+		if err := rows.Scan(dest...); err != nil {
+			return nil, err
 		}
-		return nil, err
-	}
-	if len(strings.TrimSpace(string(data))) == 0 {
-		return nil, nil
-	}
-	var rows []map[string]interface{}
-	decoder := json.NewDecoder(strings.NewReader(string(data)))
-	decoder.UseNumber()
-	if err := decoder.Decode(&rows); err != nil {
-		return nil, err
-	}
-	out := make([]map[string]string, len(rows))
-	for i, row := range rows {
-		out[i] = map[string]string{}
-		for key, value := range row {
-			if value != nil {
-				out[i][key] = fmt.Sprint(value)
+		row := make(map[string]string, len(names))
+		for i, v := range values {
+			if v.Valid {
+				row[names[i]] = v.String
 			}
 		}
+		result = append(result, row)
 	}
-	return out, nil
+	return result, rows.Err()
 }
+
 func (p extraTranscriptParser) Parse(ctx context.Context, file snapshot.TranscriptFile) (*snapshot.SessionTrace, error) {
 	traces, err := p.ParseSessions(ctx, file)
 	if len(traces) > 1 {
