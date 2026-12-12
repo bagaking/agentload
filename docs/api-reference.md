@@ -20,35 +20,34 @@ Module CPU/RSS attribution is not provided. Process results are reused for two
 seconds, storage for sixty seconds. Diagnostic exports include the same object
 under `snapshot.diagnostics.self_resources`.
 
-> Status: living document, last verified 2026-10-01.
+## Local HTTP service
 
-This page documents every route registered in `server.go` (`trayApp.handler`).
-The server binds to loopback only (`127.0.0.1:8642` by default, ephemeral-port
-fallback when taken) and serves the embedded web UI plus a small local JSON
-API. Response shapes are named after the Go types in `types.go`.
+`trayApp.handler` in `server.go` registers the routes. The default address is
+`127.0.0.1:8642`. If occupied, the app picks an ephemeral loopback port.
+Response types are defined in `internal/snapshot/`.
 
-Global behavior:
-
-- A top-level wrapper rejects any request whose path contains a `.` or `..`
-  segment (including percent-encoded forms) with `404` (`hasDotPathSegment`).
-- GET-style endpoints also accept `HEAD` (headers only). Wrong methods return
-  `405 method not allowed`.
-- State-changing endpoints are POST-only and pass through `rejectCrossOrigin`:
-  if the request carries an `Origin` (or, failing that, `Referer`) header, its
-  host must be equivalent to the request `Host` — loopback aliases
-  (`localhost`, `::1`, `0.0.0.0`, `::`) normalize to `127.0.0.1` and ports
-  must match. Requests **without** Origin/Referer (curl, the native shell)
-  stay allowed. Mismatches get `403 cross-origin request rejected`.
+- Every route rejects non-loopback Host names with `403`. Native clients may
+  omit Host. A `.` or `..` path segment, including an encoded one, returns `404`.
+- The route table lists accepted methods. `HEAD` returns headers only.
+- The refresh, quit and open-host-app actions require POST. `localAction`
+  checks the Origin or Referer, if present, against the request host and port.
+  A different port or non-equivalent host returns `403`. Local clients can
+  omit both headers.
+- The [Trajectory content API](#trajectory-content-api) checks browser origin,
+  local UI headers and credentials separately.
 
 ## Route table
 
 | Route | Method | Purpose | Response | Caching |
 | --- | --- | --- | --- | --- |
 | `/` | GET/HEAD | Popover page (embedded `ui/dist/index.html`) | HTML | `no-store` |
-| `/dashboard` | GET/HEAD | Dashboard page (same embedded HTML) | HTML | `no-store` |
-| `/assets/` | GET/HEAD | Embedded UI bundle assets | JS/CSS/SVG | `no-store` |
-| `/api/snapshot` | GET/HEAD | Full sanitized observation snapshot | `Snapshot` | `no-cache` + ETag |
-| `/api/capabilities` | GET/HEAD | Registry-owned vendor × signal-family evidence coverage | `{families, rows}` | `no-store` |
+| `/dashboard` | GET/HEAD | Trace and knowledge workbench (same embedded HTML); optional query `tab`, `trace`, `event`, `q` | HTML | `no-store` |
+| `/assets/` | GET/HEAD | Embedded UI bundle assets | JS/CSS/SVG/WebP | `no-store` |
+| `/api/snapshot` | GET/HEAD | Sanitized observation snapshot | `Snapshot` | Complete `no-cache` + ETag, partial `no-store` |
+| `/api/capabilities` | GET/HEAD | Registry-owned evidence coverage | `{families, rows}` | `no-cache` |
+| `/api/self-resources` | GET/HEAD | Agent Load process and storage use | `SelfResourceSnapshot` | `no-store` |
+| `/api/trajectory/access` | GET/POST | Inspect or change content access | Access state | `no-store` |
+| `/api/rpc` | POST | Trajectory operations | JSON-RPC 2.0 | `no-store` |
 | `/api/system-resources` | GET/HEAD | Live whole-machine resource sample | `SystemResourceSnapshot` | `no-store` |
 | `/api/live-token-rate` | GET/HEAD | Latest trailing output-token throughput sample | `LiveTokenRateSample` | `no-store` |
 | `/api/diagnostic-export` | GET/HEAD | Downloadable sanitized evidence bundle | `DiagnosticExportSnapshot` | `no-store` |
@@ -63,12 +62,13 @@ Global behavior:
 
 ### `GET /` and `GET /dashboard`
 
-Both serve the same embedded `ui/dist/index.html` (`handlePopoverPage`,
-`handleDashboardPage`); the React bundle decides the view from
-`window.location.pathname`. Exact-path match only; anything else under them is
-`404`. Served with `Cache-Control: no-store, no-cache, must-revalidate,
-max-age=0` plus `Pragma`/`Expires` so a rebuilt binary never fights a stale
-browser cache.
+Both routes use `handleUIPage` in `server_assets.go` to serve the embedded
+`ui/dist/index.html` with caching disabled. The React bundle picks its view
+from `window.location.pathname`. Only the two exact paths match.
+
+The workbench reads `tab`, `trace`, `event` and `q` from the query string.
+The native app puts the Trajectory capability in the initial URL fragment.
+The UI removes that fragment value and retains the credential in session storage.
 
 ### `GET /assets/{file}`
 
@@ -82,29 +82,24 @@ directory (no subdirectories). Content type is derived from the extension
 
 ### `GET /api/snapshot`
 
-Returns the current sanitized `Snapshot`. The handler serves the cached
-snapshot from the last refresh slot; only on a cold start (no cached snapshot
-yet) does it build one synchronously under a context timeout of
-`clamp(lookback/10, 45s, 5m)` — with default config that is 5 minutes, so a
-cold first poll can block noticeably.
+The server returns the latest complete sanitized `Snapshot`. With no cached
+snapshot, it builds one synchronously with a timeout of
+`clamp(lookback/10, 45s, 5m)`. An instance with neither observer nor cache
+returns a zero-valued snapshot.
 
-- **Headers (request)**: `If-None-Match` — compared against the snapshot ETag;
-  comma-separated lists and `*` are honored (`etagListMatches`).
-  `Accept-Encoding: gzip` selects the compressed representation.
-- **Headers (response)**: `ETag` (the quoted `refresh_slot_id`),
-  `X-Refresh-Slot-ID` (unquoted), `Cache-Control: no-cache`, and
-  `Vary: Accept-Encoding`; gzip responses include `Content-Encoding: gzip`.
-- **Conditional flow**: the refresh slot decides the ETag, so a matching
-  `If-None-Match` short-circuits to `304` *before* the sanitize pass runs.
-  Full responses are served from a per-slot cache of the sanitized, encoded
-  JSON (`clientSnapshotJSON`). Its gzip representation is cached alongside it,
-  so at most one sanitize and one compression pass run per refresh slot.
-- **Empty state**: if the app has no observer and no cached snapshot the body
-  is an empty `Snapshot` JSON (`{}`-equivalent with zero values).
-- **Process coverage**: `process_stats.incomplete` marks a failed OS process
-  query. When `last_known` is true, `live_processes` contains the last clean
-  rows for visibility and `notes` states that they are stale evidence. Such a
-  snapshot is served to the caller but is excluded from the cache and history.
+- A complete snapshot carries `X-Refresh-Slot-ID`, the quoted slot ID as
+  `ETag`, and `Cache-Control: no-cache`. Matching `If-None-Match` values,
+  including lists and `*`, return `304` before redaction.
+- `Accept-Encoding: gzip` selects compression. The server sends
+  `Vary: Accept-Encoding`. `snapshotResponseCache` in `server_snapshot.go`
+  shares sanitized JSON and its optional gzip representation for the current
+  slot and `generated_at`. Encoding errors return `500` without a validator.
+- A partial scan retains its slot ID and returns `Cache-Control: no-store`
+  without an ETag. It bypasses the shared response cache and history. A slot
+  ID alone therefore does not confirm scan completion.
+- Check `transcript_stats.coverage_incomplete` and `process_stats.incomplete`.
+  When `process_stats.last_known` is true, the process rows come from the
+  last successful OS query. The snapshot notes identify these rows as stale.
 - **Throughput trends**: each range exposes
   `throughput_trends.windows[].throughput_series[]`. Current series keys are
   `minute:60`, `minute:300`, and `minute:900`; their `kind` is `minute_rollup`.
@@ -120,7 +115,11 @@ cold first poll can block noticeably.
 - **Throughput summaries**: `summary` contains `max`, nearest-rank `p95`, `avg`,
   optional fresh `current`, optional `current_at`, `window_seconds`, and
   `sample_count`. Statistics include all valid numeric points, including zero,
-  before the 240-point display reduction. Legacy summaries never include
+  before the 240-point display reduction. A lower bound is flagged by
+  `output_token_throughput_coverage: "partial"` on each affected point.
+  `summary.coverage` is `partial` if any contributing observation was partial,
+  even one removed during display reduction. `summary.current_coverage`
+  describes only the optional current value. Legacy summaries never include
   `current`, and legacy/current families are never combined.
 - **Throughput storage health**: `history.throughput` reports retained minute
   facts, legacy facts, dropped/corrupt record counts, and optional
@@ -143,7 +142,7 @@ same projection embedded in `Snapshot.capability_matrix` and rendered by the
 diagnostics coverage panel, so a registry change cannot update only one of the
 three surfaces.
 
-`Cache-Control: no-store`.
+`Cache-Control: no-cache`.
 
 ### `GET /api/system-resources`
 
@@ -160,9 +159,10 @@ Returns the latest `LiveTokenRateSample` published by the independent 30-second
 background transcript sampler. Reading the endpoint never advances transcript
 file offsets or cumulative baselines. `output_tokens_per_second` is numeric only
 for `live` and `zero`; it is `null` for `unavailable`, `no_data`, and `stale`.
-`unavailable` responses include `unavailable_reason`: `not_configured`,
-`file_capacity`, or `watch_incomplete`. High token volume and raw usage-update
-frequency do not produce an unavailable state.
+`unavailable_reason` can be `not_configured` or `watch_incomplete`.
+Measured lower bounds carry `coverage: "partial"`. A file cap reports
+`tracked_file_count` and `eligible_file_count`. A watcher gap reports
+`coverage_reason`. Missing projects in a partial sample have no measured rate.
 For numeric samples, `projects` contains positive per-project contributions from
 the same event window (`project`, `output_tokens_per_second`, and
 `active_sessions`); an empty array means measured zero. Missing or conflicting
@@ -195,7 +195,8 @@ queueing extra scans.
   (`normalizeRefreshInterval`).
 - **Response** (`202 Accepted`):
   `{"ok": true, "refreshing": bool, "refresh_slot_id": string}`. Clients poll
-  `/api/snapshot` until its `X-Refresh-Slot-ID` reaches the returned slot.
+  `/api/snapshot` until the returned slot has a complete snapshot. Check
+  the coverage fields as well as `X-Refresh-Slot-ID`.
 
 ### `POST /api/quit`
 
@@ -221,23 +222,27 @@ context.
 
 ### `GET /api/process-diagnostic/{pid}`
 
-Finds the PID in the sanitized snapshot's `live_processes` and returns a
-`ProcessDiagnosticSnapshot`: `pid`, redacted `command`, `session_ids`, and a
-sanitized `host_app` (bundle path stripped). `session_paths` is always omitted.
-`404` when the PID is not a currently observed AI process or no snapshot
-exists yet. `Cache-Control: no-store`.
+The handler finds the PID in `live_processes` and projects just that row into
+a `ProcessDiagnosticSnapshot`. The response includes `pid`, redacted `command`,
+`session_ids` and the host app without its bundle path. It omits
+`session_paths` and returns `404` when no matching observation exists.
+`Cache-Control: no-store`.
 
 ### `GET /api/tool-icon/{tool}`
 
 Serves a tool icon. The name is normalized (`normalizeToolIconName`) to one of
-`codex`, `trae`, `karp`, `claude`, `opencode`, `gemini`; unknown names are
-`404`. Resolution order:
+`codex`, `trae`, `karp`, `claude`, `opencode`, `gemini`, `grok`, `cursor`;
+unknown names are `404`. Resolution order:
 
 1. Embedded SVGs from `ui/tool-icons/` (`resolveEmbeddedToolIconFile`).
 2. Well-known local app bundle icons (`toolIconFiles`); `.icns` files are
    converted to PNG with `/usr/bin/sips` and cached under
    `<UserCacheDir>/agentload/tool-icons/` keyed by a SHA-1 of the source path,
-   re-converted when the source is newer (`cachedPNGForICNS`).
+   re-converted when the source is newer (`cachedPNGForICNS`). Cursor has no
+   embedded icon and uses the installed `Cursor.app` icon.
+
+A known tool whose icon resolves nowhere is `404`; the UI then shows the
+two-letter text badge instead.
 
 `Cache-Control: private, max-age=3600`; local files are served via
 `http.ServeContent` so they get `Last-Modified`/range support.
@@ -253,13 +258,14 @@ sips cache. `404` when the PID is not observed or no usable icon exists.
 
 ## Sanitize layer
 
-`sanitizeSnapshotForClient` is applied to every snapshot that leaves the
-process (`/api/snapshot`, `/api/diagnostic-export`,
-`/api/process-diagnostic/{pid}`). What it redacts:
+`server_redaction.go` prepares snapshots and diagnostic exports for clients
+without changing the cached observation. The per-PID endpoint applies the same
+command and host app redaction helpers to its selected row.
 
-- **Dropped outright**: `config.claude_roots` / `codex_roots` / `trae_roots`
-  (emptied), `config.history_file`, `history.store_path`, live session `path`,
-  live process `session_paths`, every `host_app.bundle_path`.
+- The configuration exposes sampling settings. Required root arrays are empty,
+  optional root arrays are omitted and `history_file` is blank. Store paths,
+  live session paths, process `session_paths` and host bundle paths are removed
+  or cleared.
 - **Command lines** (`sanitizeCommandForClient`): executable reduced to its
   base name; flags kept with values replaced (`--flag=<value>`, or the
   following positional replaced by `<value>`); a short list of identity
@@ -274,10 +280,11 @@ process (`/api/snapshot`, `/api/diagnostic-export`,
 - **Not sanitized**: session ids, tool names, freshness/confidence enums,
   numeric metrics, and the metric registry — these carry no local paths.
 
-The export's `diagnostics.export.omitted_fields` documents the contract:
-raw prompts, absolute local paths, full command arguments, environment
-variables, transcript file paths, and app bundle paths never leave the
-process.
+The diagnostic export lists its exclusions in
+`diagnostics.export.omitted_fields`. These include raw prompts, absolute local
+paths, full command arguments, environment variables, transcript file paths and
+app bundle paths. Access to source content has separate controls.
+
 ## Trajectory content API
 
 Trajectory uses JSON-RPC 2.0 at `POST /api/rpc`. The CLI, Popover and local HTTP
@@ -360,7 +367,8 @@ question_hint; its states include open_observed/closed_observed/unknown/candidat
 hint/unavailable. Its rule version and recovery conditions are returned with
 results. Liveness is always unknown; question hints do not prove waiting.
 
-A query returns at most 50 items within 64 KiB (relations/actors use 32 KiB).
+A query returns at most 50 items. Session and event pages also have a 64 KiB
+budget. Relation pages use 32 KiB. Actors use the item limit.
 Byte-limited pages advance `next` by the number actually returned. Pagination
 cursors bind the selector, count mode, and observed source revision; source/index changes
 require requery. Session `matched_count` is a nullable exact count: an integer
@@ -400,9 +408,6 @@ Ordinary requests retain a 6-second service deadline and 7-second CLI timeout.
 Single explicit count requests have a bounded, cancelable 60-second service
 deadline and 61-second CLI timeout. JSON-RPC batches retain a shared 6-second
 service deadline and reject `count: true`; submit counting separately.
-The explicit count mode and its deadline/cancellation
-behavior are being implemented; this documents the accepted contract, not a
-completed acceptance result.
 
 `coverage.index` reports `known_sources`, `decoded_sources`,
 `searchable_sources`, `decoded_events`, and `searchable_events`, independent of

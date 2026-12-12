@@ -60,6 +60,13 @@ semantic layer says so.
   while `active_burst_count` stays zero.
 - One visible process can map to multiple historical sessions. Therefore
   process evidence must not be folded into recent movement counts.
+- Match process evidence to a session by tool and native session ID together.
+  Count a PID once within a project even when it maps to several sessions.
+  Keep project names distinct using the observer's case-sensitive grouping.
+- The review counter, filter and row marker use the same `needs_review` flag.
+  Idle time alone cannot establish that someone needs to act.
+- Use the reported token total when present. Reasoning tokens are a subset of
+  output. Do not add them again or infer a total from reasoning alone.
 - Project and tool rows should present recent movement, all known sessions,
   process pressure, CPU, and memory as separate rails.
 - Project attribution must normalize nested generated execution workspaces back
@@ -105,6 +112,23 @@ semantic layer says so.
 - `unavailable`, `no_data`, and `stale` output-throughput samples carry no
   numeric rate. A numeric zero is valid only when fresh output-token evidence
   exists and no positive output falls inside the trailing window.
+- Output throughput covers only agents whose transcripts record output tokens,
+  as published by the capability matrix (`output_usage: supported`). A project
+  missing from the sample reads zero only when one of its agents records
+  tokens; otherwise its rate is unavailable (`—`), never zero. When agents
+  without token records show recent movement, the throughput readout names them
+  as not counted rather than folding their work into a lower number.
+- Cursor 是完整的有限接入：实时视图按项目显示 Cursor 会话，最近活动取文件修改
+  时间；Trace 工作台和知识库能打开 Cursor 对话；吞吐和逐步耗时标为不可用。
+  A Cursor session's recent movement comes from the minute-precision timestamp
+  that opens each user turn and from the transcript file modification time.
+  Assistant steps stay untimed rather than inheriting either time, so no step
+  duration is derived from them.
+- Partial movement evidence can show that a session moved, never that it
+  stopped. Cursor writes its transcript in batches rather than as each step
+  happens, so a session can keep working long after its last write. An idle
+  session whose agent declares partial movement evidence therefore has attention
+  state `unknown`, not `needs_review`.
 - Live `unavailable` samples expose `unavailable_reason`. Supported reasons are
   unconfigured transcript sources, and incomplete file-event coverage while no
   positive output has been measured. Token volume, raw usage-event count, and
@@ -124,6 +148,11 @@ semantic layer says so.
   the retained subset is the hottest one available. Honest-unknown means never
   claiming completeness you do not have — it does not mean withholding a real
   measurement, least of all when transcript volume is at its highest.
+- Under partial coverage, mark positive project rates as lower bounds. A
+  missing contribution has no measured value. Project shares describe the
+  observed partition. Report the coverage of historical summary statistics
+  over all contributing points before display reduction. The latest reading
+  has its own coverage.
 - A floor stays a floor once persisted. A minute measured under degraded
   coverage carries `coverage: "partial"` into the throughput history, and a
   rolled-up window inherits it from any minute behind it: the sum of floors can

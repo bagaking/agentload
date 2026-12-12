@@ -5,9 +5,10 @@ This page is the taxonomy index for the `docs/` directory, grouped by audience.
 ## Engineering
 
 - [architecture.md](architecture.md): system architecture of the Go observer, server, and embedded UI.
+- [coding-agent-evidence-adapters.md](coding-agent-evidence-adapters.md) lists the evidence sources and capabilities of each adapter.
 - [api-reference.md](api-reference.md): reference for the local HTTP API endpoints.
 - [agent-load-metric-semantics.md](agent-load-metric-semantics.md): contract for the metric semantic matrix; data truth is the first product standard.
-- [agent-load-ui-design-system.md](agent-load-ui-design-system.md): design system for the popover/dashboard UI surfaces.
+- [agent-load-ui-design-system.md](agent-load-ui-design-system.md): design system for the popover and the trace and knowledge workbench.
 - [agent-load-diagnostic-intelligence-architecture.md](agent-load-diagnostic-intelligence-architecture.md): architecture of the diagnostics, prediction, and safe-export surface.
 - [neutral-observation-principles.md](neutral-observation-principles.md): principles for neutral, evidence-based local observation.
 - [trajectory-requirements.md](trajectory-requirements.md): accepted local trajectory model, interfaces, evidence boundaries, and implementation requirements.

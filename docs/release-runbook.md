@@ -3,8 +3,7 @@
 Status: living document, last verified 2026-07-27.
 
 How to produce and ship a distributable Agent Load build. Scope: local
-packaging today, with the notarized/Sparkle path staked out for later
-(`project_plan/M06_S01.notarized_sparkle_distribution.md`).
+packaging today, with the notarized/Sparkle path staked out for later.
 
 ## Local package
 
@@ -34,10 +33,11 @@ bundle, verifies the signature, and produces two artifacts in `dist/`
 
 `macos/AppStore.entitlements` is the sandboxed App Store profile and is
 intentionally **not** applied to direct-distribution builds: the sandbox
-blocks the `ps`/`lsof` process scans the observer depends on. The two-tier
-capability decision lives in `project_plan/M06_S04.app_store_sandbox_spike.md`.
+blocks the `ps`/`lsof` process scans the observer depends on. The sandbox
+decision is recorded in
+[Apple distribution readiness](apple-distribution-readiness.md#sandbox-decision).
 
-## Future: notarization and update channel (M06_S01)
+## Future: notarization and update channel
 
 When a Developer ID certificate is available:
 

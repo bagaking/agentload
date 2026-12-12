@@ -29,16 +29,19 @@ semantic layer before visual polish is accepted.
 
 ## Required Structure
 
-- top bar with brand, refresh, language, and theme controls. Dashboard chrome may
-  expose loopback/no-upload status, but compact popover live state belongs in the
-  footer timestamp/cadence area so the title cluster stays action-focused.
-- popover surface with online/trend/system/diagnostics navigation. Online owns
-  current meaning, scan boundary, and compact project/session atlas. Trend owns
-  historical, runtime, and output-throughput chart analysis. System owns
-  whole-machine resource samples
-  and process diagnostics. Diagnostics owns anomaly/prediction-safe signals,
-  metric collection capability, evidence gaps, semantic contract readouts, and
-  safe diagnostic export.
+- The dashboard is the trace and knowledge workbench described below. Its
+  masthead carries the brand, the Traces / Knowledge / Live tabs, one status
+  line, the loopback/no-upload mark, and language and theme controls. The
+  popover replaces it with the brand hero described under Brand stage. Popover
+  refresh time and cadence stay in the footer.
+- The popover opens on Live (`online`) and shows projects first. Its scope
+  control switches between projects, known sessions, recent movement and
+  review. A readout opens the corresponding session list or throughput
+  chart. Keep the full scope reachable even when the count is zero.
+- Activity and Throughput hold the historical charts. System separates
+  machine resources from agent process evidence. Knowledge opens local
+  records with consent. Diagnostics exposes collection gaps, capability,
+  prediction limits and safe export.
 - popover language control remains visible in compact mode; locale switching is
   a first-class operator control, not a dashboard-only setting. Direct links may
   specify `?lang=`, and the page-level `lang` attribute should use the resolved
@@ -50,12 +53,14 @@ semantic layer before visual polish is accepted.
 - Compact popover chrome should not spend primary horizontal space on the full
   loopback address; keep local-only status available through a small status mark,
   tooltip, or detail surface.
-- dashboard surface with a compact report masthead, front status, evidence
-  column, project/session atlas, calibration rail, age rail, confidence grid,
-  process ledger, and trend suite
-- dashboard uses document-level scrolling as a full report surface. Do not lock
-  it to a single viewport or hide lower audit bands behind nested panel scroll;
-  the popover is the constrained-height surface.
+- The workbench Live tab holds the live load report: a compact report
+  masthead, front status, evidence column, project/session atlas, calibration
+  rail, age rail, confidence grid, process ledger, and trend suite.
+- The Live tab uses document-level scrolling as a full report surface. Do not
+  lock it to a single viewport or hide lower audit bands behind nested panel
+  scroll. The Traces and Knowledge tabs are the exception: they fill the
+  viewport with independently scrolling columns, because the timeline pages
+  in more steps as the reader scrolls.
 - Project / Sessions / Processes navigation remains available as a dense
   inspector band for focused lookup
 - Inspector navigation lists may start compact, but capped Project / Sessions /
@@ -63,10 +68,10 @@ semantic layer before visual polish is accepted.
   lookup never silently drops reachable observations.
 - main/detail panes may show result-style headers and evidence text, but should
   not dominate the first dashboard viewport
-- The dashboard masthead is the first report-level identity block. It should
-  show the Agent Load brand, current observation state, generated time,
-  refresh cadence, and refresh action without becoming a marketing hero or
-  pushing runtime evidence below the fold.
+- The Live report masthead is titled "Live load". It shows current observation
+  state, generated time and refresh cadence without becoming a marketing hero
+  or pushing runtime evidence below the fold. The brand belongs to the
+  workbench masthead above it, and refresh stays in the report footer.
 - Snapshot load or refresh failures must appear in the active surface as a
   compact warning banner. The top bar status chip is useful ambient state, but
   it is not enough for dashboard or popover error recovery.
@@ -120,10 +125,123 @@ semantic layer before visual polish is accepted.
 - Selecting an experience opens its scope, evidence and missing validation.
   Returning from evidence preserves the selected object and graph context.
 - The knowledge entry follows system and immediately precedes diagnostics
-  in Popover navigation. The operational default remains throughput.
+  in popover navigation.
   The relationship graph opens on demand after selecting an episode.
 - The graph module loads on demand and stops consuming resources when absent.
   Stable bounded layouts support compact reading without continuous simulation.
+
+### Trace and knowledge workbench
+
+- The popover opens the workbench for reading traces, browsing the knowledge
+  library or inspecting the full load report. Traces comes first. Once the
+  user has enabled and authorized content access, open the first result
+  when there is no selected trace. A deep link takes precedence. Live remains
+  reachable with content access off. Remove protected content when access
+  is revoked or can no longer be verified.
+- The masthead combines the porter, wordmark, three tabs (keys 1–3), the
+  same status as the popover, local-only indicator, language and theme.
+- `/dashboard?tab=traces|knowledge|live&trace=<session id>&event=<step id>&q=<query>`
+  represents the current view. Each tab remembers its last route. Back and
+  Forward restore the search and selection. A valid step identifies its
+  session. The local access token arrives in the fragment and is removed
+  from the address bar. Keep it out of links and queries.
+- Popover deep link: while reading a trace, the popover knowledge view offers
+  "Open in workbench", which opens the same trace at the selected step. The
+  native host forwards only `tab`, `trace`, `event` and `q`, 1–512 characters
+  each.
+- Traces tab, three columns:
+  - Rail: search with the same query syntax as the popover (`/` focuses,
+    Escape clears), agent chips, recent or matching traces with agent, step
+    count and last action, and index progress while indexing runs.
+  - Timeline: recorded steps in source order, grouped by turn. A row shows
+    time, a lane glyph (user, assistant, tool call, tool result, reasoning,
+    other; told apart by shape, not only color), title, kind, outcome and a
+    bounded excerpt. Tool results sit indented under their call. The All /
+    Messages / Tools / Errors filters and find-in-loaded only narrow what is
+    shown, and the count says "x of y loaded steps" so a filter never reads as
+    the whole trace. Long traces get a clickable minimap.
+  - Paging: the timeline reads windows from the trajectory service as the
+    reader nears an edge, or on an explicit Load earlier / later. Prepending
+    keeps the scroll position; automatic paging never moves the selection
+    back into view or scrolls the enclosing page. Narrow layouts keep a
+    bounded timeline viewport. The boundaries say Start of trace and
+    Latest recorded step. The page holds at most 1,200 steps; past that it
+    says so and points to search for steps further away.
+    When a growing trace exceeds its earlier listed step count, show only the
+    loaded count until a current total is known.
+  - Inspector, with Step / Session / Relations tabs. Step shows the bounded
+    text, tool name, call id and formatted arguments, a jump between a call
+    and its result, every omission (in plain language where a label exists), and source facts (step
+    id, source file and line, bytes, native type) with copy actions for the id
+    and the `agentload traj get` command. It also reads the raw record in
+    chunks, up to 256 KB on the page, and formats it as JSON once complete.
+    Session shows session facts, tools, the session's knowledge records,
+    recorded progress and context boundaries. Relations shows the bounded
+    relation graph; picking a step node jumps to that step.
+- Knowledge tab: Records (observation, needs validation, scoped verification,
+  counterexample; active or withdrawn) and Entities (tool, skill, path, term,
+  version). A record or entity opens its details. "Open in trace" jumps to the
+  first source step, and every source link in the details does the same.
+- Live tab: the live load report under the workbench masthead.
+- Data truth: the workbench reads only `traj.query` and `traj.get` and
+  computes no new metrics. Excerpts stay marked as excerpts. Omissions,
+  coverage gaps, stale sources and failed reads appear in place with a retry,
+  never as an empty result, and each inspector section reports its own read
+  failure.
+- Search and paging belong to the current query and filter selection. Changing
+  either cancels its earlier requests; late responses cannot join the new
+  result list. Loading is explicit and cancellable, failed pages clear their
+  result list, and Retry starts a fresh query without changing its filters.
+- Keyboard: 1/2/3 switch tabs, ↑/↓ or j/k move between steps, Home/End jump to
+  the loaded edges, and `/` focuses search.
+
+### Brand stage
+
+- Brand meaning: the Load in Agent Load is both 负载 (workload) and 货物
+  (cargo). The cargo is knowledge: commands, files, decisions and verified
+  fixes left by agent work. Tagline: "搬运负载，也搬运知识" /
+  "Hauling load — and knowledge".
+- Brand image: an original porter robot, the way a designer-toy (潮玩)
+  character is original. It has a cream-white soft-vinyl body, chrome joints,
+  a screen-face visor, and a backpack stack of glowing cubes, the cargo. Do
+  not borrow features from existing characters.
+- Brand look: a post-modern metallic finish, like a big DJ show (后现代金属质感、
+  大型 DJ 现场), made premium through restraint, like high-end audio gear.
+- The brand is carried by big blocks (大块面), not a swapped icon. The popover
+  hero is one dark stage block in both themes, like a poster or a stage
+  backdrop: violet stage light pooling behind the mascot, a few angled light
+  planes, and a thin violet-magenta rim light along its bottom edge. The top
+  must not take too much space (顶部占的空间不能太多): the block stays compact,
+  about a fifth of the popover height, so the data below keeps the room. The rest
+  of the popover keeps the base graphite (dark) or pearl (light) material, so
+  the brand stays concentrated in the hero instead of tinting every panel.
+- Brand colors are violet and magenta plus chrome, and they are used only on
+  brand surfaces: the wordmark, the stage light and the navigation fader.
+  Data values keep the semantic colors (green for movement, blue for
+  review/accent, amber for running, red for error) and never take a brand
+  color.
+- Hero composition: a one-line poster wordmark (AGENT in chrome, LOAD in
+  violet; the tagline is its tooltip) over one status line on the left; the
+  mascot feathered into the stage light, head and cargo above the deck and
+  body standing behind it; the language, theme and close controls as a quiet
+  row in the top-right corner. Below them, across the block, is one recessed glass display,
+  like a DJ deck screen, holding four readouts split by hairlines: recent
+  movement, known sessions, output tokens per second, and main sessions that
+  may need the user (`needs_review`). Each readout uses the same
+  semantic-layer function and term definition as every other surface, and no
+  other surface in the popover repeats these values.
+- The mascot pose is a projection of the snapshot, never a new judgement.
+  Priority:
+  1. Scanning: sampling is pending. If an older complete snapshot exists, identify it as the source of the displayed readings.
+  2. Out of date: no snapshot and no pending scan, or the latest refresh
+     failed. The status line says the readings come from the last snapshot.
+  3. May need you: `needs_review` is greater than zero.
+  4. Moving cargo: recent movement is greater than zero.
+  5. Resting: none of the above.
+- Motion is one-shot: a stage-light sweep when the popover is shown, a bounce
+  when the pose changes, and a short pop when a value changes. Nothing loops
+  while the popover is idle, and reduced-motion preferences turn all of these
+  off.
 
 ### Shared visual rules
 
@@ -138,13 +256,9 @@ semantic layer before visual polish is accepted.
 - Use thin separators and depth changes; avoid heavy line-box scaffolding and
   oversized framed logs.
 - Popover first-viewport status areas should not stack multiple visible frames.
-  The top bar, live-state pill, runtime summary, metric cells, and scan readouts
-  should rely on planar fills, subtle separators, and state color rather than
-  each drawing its own strong border.
-- Compact popover metric cells should read as translucent planar instruments,
-  not solid cards. Use subtle material tint, one-pixel separation, and semantic
-  color emphasis so the numeric readout stays prominent without adding box
-  chrome.
+  The hero glass display is the only framed element. Runtime summary and scan readouts
+  below them use the stage material, subtle separators and state color, without
+  their own strong borders.
 - Metric clusters should avoid unexplained decorative spines, dots, or rails.
   If activity needs visual atmosphere, use a faint background motion layer whose
   color follows the active state while leaving the data and labels unobstructed.
@@ -154,34 +268,11 @@ semantic layer before visual polish is accepted.
   readout with aligned label, value, and evidence detail columns. A scale is
   allowed only when it has an explicit unit and a real comparison task; it must
   not be decorative chrome.
-- Popover primary metrics should not reserve a full line for duplicated ambient
-  state. The compact footer status mark owns live/active hover text next to the
-  observation timestamp and cadence; foreground scan-window duration belongs
-  with scan-boundary metadata unless it becomes an exceptional warning.
-- Compact status hover text should state the current observation state only.
-  Loopback address and no-upload reassurance are detail metadata; do not show
-  them in default hover text where they can cover primary readings.
-- In compact popover chrome, manual refresh may sit with the brand/title cluster,
-  but live state should not duplicate the footer status mark. The right control
-  group should stay focused on language, theme, dashboard, and window actions.
-- Active live-state marks should breathe subtly when local movement is present.
-  Prefer slow, soft core-and-ring motion from the footer mark; the animation must
-  read as ambient state feedback, not a decorative loading spinner or loading
-  control.
-- The compact popover footer should read as one flat control plane with timestamp,
-  cadence, view switch, and dashboard launch composed into a single graphic band.
-  Avoid separate chunky pills in the footer; use one-pixel dividers, planar
-  accents, restrained hover states, and theme-specific contrast so the strip
-  feels like an intentional control artifact rather than leftover chrome.
-- Compact footer timestamp and refresh cadence are primary status readouts and
-  must keep a protected width across locales. Dashboard launch is a secondary
-  shortcut in this surface; use an icon-only button with accessible label rather
-  than visible "Dashboard" text when the view switch already consumes the right
-  side of the footer.
-- When a compact popover leaves vertical slack below the audit list, treat the
-  lower area as a quiet composed tail plane, not dead empty space. Use subtle
-  fades, one-pixel rhythm marks, and the footer's state color to connect the
-  content area to the control plane without adding fake data or new frames.
+- Put the observation state in the hero and the observation time in the
+  footer. The timestamp requests a refresh. The adjacent menu lists all
+  intervals, marks the current choice and lets Escape return focus. Keep the
+  dashboard launch accessible by name. Protect the time and menu at every
+  supported locale. Reserve scan details for the evidence panel.
 - Compact explanatory rows should avoid decorative icons when the label and
   adjacent controls already identify the row. Compact scan readouts should stay
   on one row whenever the available width can hold the observed fields.
@@ -330,11 +421,9 @@ semantic layer before visual polish is accepted.
   block-level evidence stacks inside the popover; global audit should not
   require scrolling past full evidence cards to understand parent/child session
   shape.
-- Expanded project rows should include a compact lineage summary when space
-  allows. The summary may show direct/subagent mix, linked/unlinked branch
-  shape, process pressure, tool lanes, and measured token-session coverage, but
-  it must not replace the single-line session tree or promote process-only
-  evidence into confirmed sessions.
+- The lineage summary shows role counts, linked branches and measured
+  token coverage. Show process pressure once in the project row. Adding
+  per-session PID counts would double count processes shared by sessions.
 - Tree selection and disclosure state are separate. Selecting a project or
   session must not make it impossible to collapse the row, and overflow labels
   such as `more` counts must be interactive open/close controls instead of dead
@@ -608,21 +697,17 @@ semantic layer before visual polish is accepted.
 - Auto refresh defaults to `5m`. A paused refresh state may exist, but it must be
   labeled as refresh pause/off and must not be conflated with an idle session
   state.
-- The compact top bar should not repeat ambient idle state when the footer
-  already exposes timestamp and refresh cadence. If it carries session status,
-  make it an actionable rotating digest: main conversations needing review,
-  active-window movement, and main/subagent mix. Do not reduce it to unlabeled
-  abbreviations, and do not count stopped subagents as human-review work.
-- Observation timestamp areas should expose the user-facing refresh cadence as
-  a compact control that lists the choices and marks the current one. Raw
-  refresh slot identifiers belong in protocol metadata or diagnostics, not in
-  primary dashboard chrome.
-- Popover view navigation uses fixed icon slots (36×28 CSS px): switching
-  views moves only the sliding selection plate, never the other entries. Names
-  live in the accessible label and a hover/focus tip with the slot number;
-  number keys 1–6 switch views when focus is not in a text field or IME
-  composition. Hovering or focusing a slot preloads that view's code so the
-  switch does not flash a loading panel.
+- Keep all six footer slots fixed and labeled. In shortcut order they open
+  Throughput, Activity, Live, System, Knowledge and Diagnostics. Number keys
+  1–6 switch views outside text fields, composition and menus. Arrow keys,
+  Home and End move between focused tabs. Hover or focus warms a panel.
+  The selected fill and review badge must never shift neighboring controls.
+- The trend history span (1D–30D) sits directly under the chart's time axis
+  on the two trend tabs, the thing it changes. It never floats over content.
+- Semantic color marks signal, not presence. A zero count keeps its slot but
+  drops to neutral text, and a status dot is not repeated where a colored
+  value or a label already says the same thing, so green appears only where
+  something is actually moving.
 - Process rails show full values. PID, CPU, memory and mapped-session readouts
   never ellipsize; the tool/project line yields space before a value does.
 - A cold first scan shows real progress (record files parsed, files deferred to
@@ -644,32 +729,30 @@ semantic layer before visual polish is accepted.
   - local movement / mapped / ok: mint green
   - running / attention / sampled process activity: brass amber
   - mismatch / error: coral red
-  - secondary operator surfaces: graphite in dark mode and porcelain slate in
-    light mode
+  - neutral surfaces: violet-tinted graphite in dark mode and pearl in light
+    mode. 全局配色 covers 整个 popover 的所有页面 and the workbench: every page
+    uses these neutrals, so the brand stage and the data pages read as one
+    product while data values keep their semantic colors
   - dark and light themes must define their own semantic tokens instead of
     relying on a single accent color with automatic inversion
 
-## 第二轮界面 Review：新增改动要求（2026-09-13）
+## Compact view acceptance criteria
 
-用户诉求：“现在再 review 一轮，提出新的改动要求”。本轮以紧凑弹窗的
-快速查看、趋势比较和项目归因为目标，参考本项目已有的本地监控控制台规范。
-证据为用户提供的截图及当前工作区源码；新版运行截图因浏览器连接受限未取得。
-以下是待实施、待验收的 review 要求，不代表用户已逐项确认或界面已经修复。
-
-| 优先级 / 编号 | 当前证据 | 改动要求与验收标准 |
-| --- | --- | --- |
-| P0 / R2-01 | `ThroughputRiver.tsx` 的指针查询在过滤后的有效样本中无条件寻找最近点。 | 采样空档必须能被读出来：悬停到缺口或观测范围之外时显示“无采样”，不跨缺口吸附到旧值；保持已知零值、缺失和过期的区别。用两个有效片段之间的空档验收。 |
-| P0 / R2-02 | 项目贡献比例使用 `Math.max(1, ...)`，小于 1% 的非零贡献被显示成 1%。 | 数字比例按真实分母计算，小贡献显示 `<1%` 或适当小数；零贡献显示 0%。若为了可见性保留最小图形宽度，必须与数值比例分离。覆盖零值、0.2% 和多个小贡献项目。 |
-| P1 / R2-03 | 紧凑项目列表固定取周期排序的前四项，但行内读数随选中时刻变化，且没有剩余项目入口。 | 默认列表明确标注排序口径，显示“查看全部 N 个项目”；选中时刻的贡献项目必须可达。悬停只更新数值，不让行位置随鼠标移动反复重排。用仅在选中时刻贡献很高的第五个项目验收。 |
-| P1 / R2-04 | 河流图绘制网格与面积，但 SVG 没有时间刻度、纵轴数值和单位。 | 常驻显示时间起止、至少一个中间刻度及纵轴零值/上界和 token/s 单位；跨日端点带日期。用户不悬停也能判断时间位置和数量级，切换范围后坐标同步。 |
-| P1 / R2-05 | 有有效样本即显示 tooltip；离开时清除 hover 后仍回到默认或选中样本，键盘无 Escape 退出处理。 | 明确区分默认、悬停、固定选择：默认图面不被浮层遮挡；悬停临时查看，点击或 Enter 固定并给出选中标记，Escape 取消。固定时刻在刷新后保持稳定；样本退出范围时明确解除。键盘读数与鼠标读数等价可达。 |
-| P1 / R2-06 | 底栏只给选中项显示文字，并改变其 flex；刷新频率是点击轮换，控制高度为 20–22px。 | 导航槽位保持固定，切换页面不挪动其他入口；频率点击后列出可选值并标记当前值。目标点击区域至少 28×28 CSS px。默认 430px 宽度下覆盖所有页面、中英日文及有无角标；长文字不能挤掉时间和导航。此项将现有 click-to-cycle 约定替换为显式选择，实施时同步更新旧规则。 |
-| P1 / R2-07 | 周期指标标签为 8px、筛选标签为 8.8px，多个区块禁止收缩/换行。 | 不用继续缩字解决拥挤：主要操作和读数标签建议至少 11px，辅助说明至少 10px；长语言优先分行或披露次要元信息。按 430px 实际 CSS 宽度、100% 缩放检查，不能用放大的 Retina 截图代替字号验收。 |
-| P1 / R2-08 | 历史窗口可选 1m/5m/15m，而右侧 live 读数使用自己的采样窗口。 | 历史控制明确标注“历史平滑窗口”；live 读数保留其独立窗口说明。选中历史时刻时，项目贡献区显示该时刻，不能暗示右上 live 值也属于它。用历史 1m 与 live 5m 并存场景验收；没有同口径对照数据时不增加涨跌百分比。 |
-
-本轮纠正上一轮建议：语言入口继续保留在弹窗内；会话、进程与项目的颜色
-依照现有语义规范，不能仅为统一外观重新解释状态。完整视觉验收仍需新版
-实际弹窗的深浅主题截图，以及空数据、长名称、多项目和采样缺口的交互检查。
+- At 430 CSS px and 100% zoom, check light and dark themes in Chinese, English
+  and Japanese. Use at least 28 × 28 px targets for footer actions. Prefer
+  wrapping secondary information to shrinking labels. Check long names,
+  badges, empty projects and multiple projects.
+- Verify that a gap between sampled intervals reads as missing. A measured
+  zero and a stale sample must remain distinct. Keep axis values, units,
+  dates across midnight and the historical smoothing interval visible.
+  The live window stays independent of the selected historical time.
+- Use the actual denominator for shares. Show a positive share below one
+  percent as `<1%` or a decimal. A minimum drawing width cannot change the
+  displayed number. Show the ordering basis and make every project reachable,
+  including contributors outside the top four at the selected time.
+- Hover is temporary. Click or Enter pins a timestamp, Escape clears it.
+  Preserve the pin through refreshes while the timestamp remains in range.
+  Provide the same readings through keyboard and pointer interaction.
 
 ## Implementation Contract
 

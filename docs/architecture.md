@@ -1,7 +1,5 @@
 # Agent Load Architecture
 
-> Status: living document, last verified 2026-09-12.
-
 This page is the contributor-facing map of the Go backend and the native shell.
 It describes how local evidence is acquired, aggregated into a snapshot,
 persisted, and delivered to the three consumers (web UI, native popover, tray).
@@ -27,262 +25,102 @@ numbers.
 
 ## 1. Acquisition
 
-### Process scan (`agent_registry.go`, `agent_process.go`, `process.go`, `process_io.go`, `process_io_darwin.go`)
+### Processes and evidence
 
-- `discoverLiveProcesses` runs `ps -axo uid=,pid=,ppid=,pcpu=,rss=,etime=,command=`
-  under the snapshot context and keeps rows owned by the current UID. The
-  injected coding-agent registry owns executable aliases, interpreter script
-  evidence, and process display identity for Claude, Codex/CodexL, Trae/TraeX,
-  Gemini, OpenCode, and Hermes. Updater/Sparkle processes are excluded before
-  adapter matching. Codex helper, renderer, crashpad, and code-mode-host
-  support processes are also excluded from agent PID pressure. JavaScript
-  interpreters expose only their executable script
-  token, and Python exposes only an explicit `-m` module before any script, so
-  incidental argument text cannot identify an agent. Cursor remains generic
-  host-app evidence rather than an agent identity; OpenClaw and Pi remain
-  identity-only registry entries until executable evidence is verified.
-- `inferHostApp` walks the PPID chain (bounded, cycle-safe) looking for an
-  ancestor whose command points into an existing `.app` bundle; that becomes
-  the process's `HostApp` (name, PID, bundle path).
-- `sessionFilesForPIDs` runs one `lsof -nP -Fn -p <pid,...>` batch and asks the
-  registry to classify each open path. Claude, Codex/CodexL, and Trae accept
-  only their verified transcript layouts and reject known non-evidence paths;
-  Gemini, OpenCode, and Hermes remain process-only. A partial `lsof` result is
-  disclosed as a note instead of being discarded.
-- `extractSessionHints` pulls session/thread ids out of the command line
-  (`--session-id`, `CODEX_THREAD_ID=`, etc.) as weaker mapping evidence.
-- `sampleProcessIO` (per PID) reads cumulative disk read/write byte counters
-  (`proc_pid_rusage` with `RUSAGE_INFO_V2` on darwin) and derives per-second
-  rates from the previous scan batch. `rotateProcessIOBatchLocked` uses the
-  shared batch timestamp to evict counters of PIDs that exited between scans.
+`agent_registry.go` declares process identity, discovery, transcript parsing,
+output usage and trajectory decoding independently. See the generated
+[capability matrix](coding-agent-evidence-adapters.md) and `/api/capabilities`
+for each adapter's evidence. For example, Gemini has transcript and usage
+decoders, while OpenCode and Hermes have transcript readers without output
+decoders. Cursor provides session evidence through its own transcripts. The
+Cursor application may host another agent and is excluded from agent PID counts.
 
-### Transcript scan (`agent_registry.go`, `agent_discovery.go`, `transcripts.go`)
+`process.go` reads `ps` for the current UID. Registered matchers in
+`agent_process.go` check executable or interpreter identity, excluding support
+processes and incidental argument text. The parent chain supplies the host app.
+One batch of `lsof` looks for open transcripts. A partial result becomes a note.
+Command-line session hints can also locate priority files. Per-PID disk rates
+come from successive counter samples in `process_io*.go`.
 
-`Observer.transcriptData` is the single entry point and stacks five layers:
+`evidence_index.go` tracks file metadata for snapshots, the throughput sampler
+and archive recovery. Adapter discovery owns directory traversal. FSEvents
+updates the index between scans. Dropped events, buffer overflow or failed
+discovery leave an explicit coverage gap and schedule reconciliation. Recovery
+retains the gap until a stable scan succeeds.
 
-- **Adapter registry**: `newObserver` injects one code-owned registry. Registered
-  adapters own their roots and optional discovery capability; an agent without
-  that capability cannot enter transcript collection. Claude discovery keeps
-  verified project and workflow JSONL while pruning `memory` and `tool-results`.
-  Codex and Trae discovery accepts the verified `YYYY/MM/DD` session layout and
-  prunes expired date partitions before file visitation; Trae also prunes
-  `*.artifacts`. Unknown dated layouts surface an evidence gap instead of
-  falling back to a full recursive scan.
-- **Shared evidence index**: the Observer owns one `transcriptEvidenceIndex` and
-  injects that same instance into the live throughput sampler. Its first
-  foreground reconciliation asks adapters for at most six hours of evidence;
-  later snapshot and sampler reads filter that indexed set to their own cutoff
-  without another tree walk. Priority transcript files mapped from visible
-  processes are stat'ed directly and merged into the same index.
-  FSEvents classifies changed JSONL paths through the owning adapter. Only
-  mutations that arrive during an active reconciliation need a side buffer;
-  that buffer is capped at 4,096 distinct files. Overflow or dropped events
-  mark coverage incomplete and require one adapter-pruned reconciliation, while
-  the recovery sample keeps the evidence gap visible. Warm reads visit no
-  directories, and the index keeps file metadata rather than open transcript
-  descriptors. Configured path spelling remains intact in snapshots while
-  symlink aliases and nested watch roots collapse to one physical watch owner.
-  Adapter discovery errors also remain incomplete and retry on the next read;
-  an error cannot become a permanently cached partial index.
-  The tray starts the watcher before the first snapshot and arms live polling
-  after every snapshot attempt. A complete snapshot may update project
-  attribution; an incomplete snapshot keeps the previous mapping and still
-  reports token usage as unassigned where necessary, so one parser gap cannot
-  disable the independent live metric.
-- **TTL cache**: results are cached for `Config.TranscriptCacheTTL` (default
-  60s) under a key derived from roots + priority files + idle gap + min
-  interval + lookback. Any cached hit is deep-cloned before return.
-- **Revision gate**: the evidence index revision is captured before a scan and
-  checked again before publication. If watcher activity changes the evidence
-  set while parsing, the result remains available to the current caller but is
-  marked incomplete and is excluded from the TTL cache and durable history.
-- **Singleflight**: concurrent snapshot builds join one in-flight scan via the
-  `inflight` map. A waiter whose context is cancelled returns whatever cached
-  data exists and appends a `transcript scan wait cancelled` error; the scan
-  itself keeps running for other waiters. A scan that finishes under a
-  cancelled context is marked incomplete and is *not* written to the TTL
-  cache; healthy waiters elect a new owner and retry instead of consuming its
-  partial result.
-- **Foreground/deferred split**: adapter discovery only collects files modified
-  after the foreground cutoff (`idleGap * 80`, clamped to 2h–6h). Non-priority files
-  older than that, or whose JSONL tail timestamp predates the cutoff, are
-  counted as `deferred_files` and skipped. Files kept in the foreground window
-  are tail-parsed (head prefix + metadata-looking middle lines + tail bytes)
-  and counted as `tail_parsed_files`. Files opened by a live process are
-  *priority* and always parsed fully. `historical_scan_deferred`,
-  `foreground_scan_lookback_seconds`, and
-  `configured_history_lookback_seconds` disclose the split in
-  `transcript_stats`.
-- **Incremental per-file parse**: `fileCache` remembers modtime/size/trailing
-  newline and the parsed `SessionTrace` per path. Unchanged files are served
-  from that cache; files that only grew (and ended with a newline, and are not
-  codexl lanes) are append-parsed from the cached offset onto a clone of the
-  cached trace; everything else re-parses. Cache entries whose file
-  disappeared are pruned after a successful scan. A parse error can coexist
-  with a degraded trace (codex lane sidecar failures): both are kept so the
-  session stays visible while the error is disclosed in
-  `transcript_stats.errors`; unchanged failures are retried after a bounded
-  interval and a changed file retries immediately, so a transient parse error
-  cannot suppress history forever.
+### Transcript scans
 
-Parsing runs in a worker pool of `min(NumCPU, 4)` goroutines. Each candidate is
-parsed through its registered full, tail, or append capability; the worker pool
-contains no tool dispatch. Codex's adapter keeps `.codexl` lane events on full
-parsing because their sidecars are part of the trace contract. Context
-cancellation marks undispatched or context-failed jobs and appends a
-`transcript scan aborted early (N files not parsed)` error; such files keep no
-cache entry so they are retried. The shared `WalkDir` traversal surfaces walk
-failures per subtree (a permission error stays distinguishable from "no
-sessions") while each adapter remains responsible for its descent rules.
+| Stage | Owner | Contract |
+| --- | --- | --- |
+| Share work | `transcripts_cache.go` | A scan key includes roots, priority files and timing configuration. Concurrent callers join a single scan. The cache and waiters share an immutable result. Each caller receives an independent copy. The default TTL is 60 seconds and an evidence revision change invalidates it. A full read cannot reuse a tail-only parse, even if the file has only grown. |
+| Choose files | `transcripts_candidates.go` | Count candidates within the history horizon. Defer older non-priority files outside the foreground window of 80 idle gaps, clamped to 2–6 hours. Keep priority files eligible, including a tail read for a quiet file. |
+| Plan reads | `transcripts.go` | Reuse unchanged results. Append only to an eligible, newline-terminated prefix. Changed failures are retried immediately, unchanged failures after a minute. A failed file may still yield useful evidence and a local diagnostic. |
+| Execute reads | `transcripts_workers.go` | Full, tail and append jobs share a worker pool implementation capped at four workers per batch. Cancelled jobs leave their files eligible for retry. |
+| Decode records | `agent_transcript.go`, `transcripts_trace.go`, `transcripts_usage.go` | Claude, Codex, Trae and Grok share the JSONL read loop. CodexL lanes require a full read with sidecars. Cursor handles batched writes in `agent_cursor.go`. Multi-session stores and other formats use `agent_extra_transcripts.go`. |
+| Build intervals | `metrics.go` | Session and burst spans use the configured minimum interval and idle gap. Peaks and trends read these intervals. |
 
-Adapter-owned line parsers extract event timestamps, session ids, project/cwd
-evidence, role metadata (`thread_source`, `parent_thread_id`, lane paths), and
-token usage (both incremental and cumulative usage shapes). The scan output
-also carries `SessionSpans` and `BurstSpans` (bursts segmented by
-`Config.IdleGap`, spans padded to `Config.MinInterval` in `metrics.go`), which
-feed historic peaks and transcript trend windows.
+Cancellation, incomplete discovery and revision changes during a scan prevent
+publication to the TTL cache and durable history. A cancelled waiter can leave
+without stopping the owner. Per-file parser errors keep their scope on both
+fresh and cached reads. See `transcripts_cache_test.go`,
+`transcripts_scan_test.go` and `transcript_resilience_test.go` for these cases.
 
-### Live output-token sampler (`live_token_rate.go`)
+### Independent samplers
 
-- A separate 30-second background owner consumes the Observer's shared evidence
-  index and advances append cursors for recently modified Claude, Codex, and
-  Trae JSONL files. Its first read requests the index's six-hour foreground
-  coverage and then locally keeps only the 15-minute live set, so sampler-first
-  startup cannot force the Observer into a second discovery walk. Appends and bounded tail baselines
-  stream line by line through the last complete JSONL record, so collector
-  memory does not scale with bytes written between polls. API clients read an
-  immutable published time-bucket snapshot and never own collection baselines.
-- The Observer publishes a private session-path-to-project map to the
-  sampler. API project rates partition the already sampled events through that
-  map; they do not trigger another transcript read or maintain separate token
-  counters. Published snapshots retain attribution only for sessions referenced
-  by the active bucket buffer, so API sampling cost does not grow with historical
-  session count.
-- New files start from a bounded tail baseline. File identity changes, boundary
-  fingerprint changes, truncation, counter rollback, and observation gaps over
-  300 seconds rebaseline without replaying history. Large valid appends do not
-  rebaseline: they stream from the current cursor with memory bounded by one
-  JSONL line.
-- Only explicit output-token fields contribute. The owning adapter decodes a
-  finite typed envelope for verified Claude message usage or Codex/Trae
-  cumulative and incremental usage; the live path has no recursive generic map
-  scan. Cumulative output counters are differenced per file. Repeated Claude
-  messages are differenced per session/message identity through an ingest-time
-  bounded LRU, so one append batch cannot grow dedupe state past 2,048 entries.
-  Input, cache, and reasoning tokens stay outside this metric.
-- Positive observations are folded immediately into one-second, per-session
-  buckets. Sparse cumulative deltas are first distributed over their observed
-  interval and then folded into the same buckets. The semantic layer clips those
-  buckets to a trailing 300-second wall-time window; the result is rolling
-  workload throughput, not model decode speed. Memory and API sampling work are
-  bounded by window duration and contributing sessions rather than raw usage
-  update frequency, so high output throughput cannot itself trip an event-count
-  capacity state.
-- The sampler closes non-overlapping one-minute facts independently of snapshot
-  refresh cadence. Each fact carries exact output tokens, evidence state, sparse
-  project partitions, and hashed contributing-session identities. The semantic
-  layer derives `1m`, `5m`, and `15m` rates from consecutive facts; snapshot
-  readers never advance sampler cursors or baselines.
-- Bucket aggregation is reproducible with
-  `go test -run '^$' -bench '^BenchmarkLiveTokenRateBucketsThirtyTwoMillionUpdates$' -benchtime=32768000x -benchmem .`.
-  It exercises 1,000 times the retired 32,768-event threshold and must retain a
-  single same-second/session bucket without per-update allocations.
-- End-to-end file append ingestion is reproducible with
-  `go test -run '^$' -bench '^BenchmarkLiveTokenRateMultiFileAppend$' -benchtime=1000x -benchmem .`.
-  One operation streams 32,768 realistic updates across Claude, Codex, and Trae
-  files, so 1,000 operations cover 32,768,000 decoder, dedupe, and bucket updates
-  separately from the bucket-only microbenchmark.
+`live_token_rate.go` polls recent files with a registered usage decoder every
+30 seconds. Newly seen files, replaced or truncated files, counter rollbacks
+and collection gaps over 300 seconds establish new baselines. Only observed
+output counts or safe counter deltas enter the one-second session buckets.
+A sparse cumulative delta is spread over its observed interval. The displayed
+rate uses a trailing 300-second wall-time window. A complete observer snapshot
+updates project attribution. Missing or conflicting assignments remain under
+`unassigned`. A partial snapshot leaves the previous mapping intact.
 
-### System resources sampler (`system_resources.go`, `system_resources_darwin.go`, `system_thermal*.go`)
+The sampler closes non-overlapping minute facts independently of snapshot
+refresh. Clients read published samples without advancing cursors. See
+[metric semantics](agent-load-metric-semantics.md) for partial coverage,
+freshness and the difference between a measured zero and an unavailable rate.
 
-- `readSystemResourceCounters` reads whole-machine counters on darwin: CPU
-  ticks (`host_statistics`), memory (`hw.memsize` + `host_statistics64`), load
-  average/uptime (`getloadavg`, `kern.boottime`), root filesystem capacity
-  (`statfs`), and per-interface network counters (`getifaddrs`, loopback and
-  down interfaces excluded). Non-darwin builds report `supported: false`.
-- `readSystemThermalState` maps `NSProcessInfo.thermalState` to
-  `nominal/fair/serious/critical`; unavailability is disclosed separately
-  (`thermal_state_supported`) — it is a pressure state, not a temperature.
-- CPU% and network rates are deltas between two samples. A **background
-  sampler** (`startSystemResourceSampler`, started by `trayApp.run`, stopped
-  on exit) owns the delta baseline at a fixed 2s cadence, so rates do not
-  depend on whichever client polled last. `sampleSystemResources` serves the
-  latest background sample and only samples synchronously when the background
-  sampler is not running (e.g. in tests). Each stop/start advances a generation,
-  so a late result from an older goroutine cannot overwrite the current run.
-  The first sample discloses
-  "rates need two samples" in `notes` instead of reporting a fake zero.
+`system_resources*.go` samples whole-machine counters every two seconds.
+CPU and network rates require two observations. The macOS thermal state in
+`system_thermal*.go` reports pressure. `self_resources.go` measures the app's
+own resource use independently of machine and agent totals.
 
 ## 2. Aggregation — `Observer.Snapshot` (`observer.go`)
 
-One snapshot build, in order:
+1. Discover processes, merge their evidence roots and request the shared
+   transcript scan. If the OS query fails, mark the sample incomplete and
+   show last-known rows when available.
+2. `observer_mapping.go` resolves each PID once. Parsed transcript IDs take
+   precedence over command hints and filename evidence. Conflicts appear in
+   snapshot notes. Recent transcript-only sessions remain visible for ten
+   idle gaps, clamped to 15–60 minutes. Unmapped processes contribute only
+   process pressure and resources.
+3. `observer_sessions.go` interprets each session once. `metric_semantics.go`
+   supplies the facts reused by current counters, tool rows and project
+   summaries. Missing event timing gives unknown freshness. Only recent
+   activity qualifies as movement. The review cue requires an idle main
+   session with sufficiently complete movement evidence. Stale and partially
+   observed idle sessions retain unknown attention state.
+4. `observer_attribution.go` resolves the project and Git worktree. Parsed
+   project or working directory evidence outranks storage paths and config
+   roots. A process working directory, when supplied, is weaker evidence.
+   `observer_projects.go` groups by project, checkout and tool. Attention
+   shares use sessions if PIDs span projects or no PID is mapped.
+5. `observer_processes.go` reuses the same PID mappings for role evidence,
+   runtime and host summaries. Sessions sharing a process report the full
+   process resources and disclose overlap in `shared_process_count`.
+   `observer_workitems.go` groups by project, tool and freshness and
+   deduplicates mapped PIDs within each group.
+6. `observer_risk.go` builds coordination signals from the projected facts.
+   `diagnostics.go` combines these with coverage gaps, baselines, capability
+   states and system readings. The snapshot includes the metric registry
+   and the capability matrix so clients can explain missing evidence.
 
-1. **Process discovery** (above), then `rootsFromLiveProcesses` derives extra
-   config roots and priority transcript files from open file handles and
-   command lines; registry `mergeRoots` accumulates them across runs so sessions
-   from non-default homes stay visible. If the OS process query fails, the
-   snapshot is marked incomplete, retains last-known process rows when
-   available, and is excluded from cache and history rather than recording a
-   false zero-process sample.
-2. **Transcript data** via the cached scan described above.
-3. **PID-to-session mapping** (`buildLiveSessionsAt`,
-   `normalizeProcessSessionMappings`) with strict evidence precedence per
-   process:
-   1. *Parsed transcript session id* from an open transcript file (strongest;
-      `mapping_method: transcript_path`, confidence high).
-   Source-specific filename hints are attached by the process adapter when it
-   classifies the transcript path; the aggregation layer contains no tool-name
-   dispatch. Evidence precedence is:
-   2. *Filename-derived fallback id*, but only when it matches an already
-      parsed session key of the same process (prevents manufacturing sibling
-      sessions).
-   3. *Single command hint* (`mapping_method: command_hint`, confidence
-      medium). Weaker evidence that loses to parsed ids is disclosed in
-      snapshot notes.
-   4. *Filename-derived fallback* alone (`fallback_session_id`, confidence
-      low).
-   Recent transcript-backed sessions with no mapped process (last event within
-   `recentSessionWindow` = `idleGap * 10`, clamped 15m–1h) are added as
-   transcript-only sessions (`transcript_activity` provenance). Unmapped
-   processes only contribute to PID concurrency, and that is disclosed in
-   notes.
-4. **Freshness model** (`observeLiveSession`): sessions with transcript timing
-   are `active` (age ≤ `idle_gap`), `idle` (age ≤ `staleSessionThreshold` =
-   max(3×idle gap, 5m)), or `stale`; sessions without timing are `unknown` and
-   have their mapping confidence lowered. Only `active` counts as recent
-   movement (`active_burst`); visible processes alone never do.
-5. **needs_review rule** (`sessionNeedsReviewObservation` in
-   `metric_semantics.go`): a `main`-role session with no recent movement whose
-   freshness is `idle` or `stale` gets `needs_review: true`. It is an observed
-   cue for human attention, not a judgment that the session is stuck.
-6. **Projections**: `projectLiveSessions` (role observation, project
-   attribution, durations, token usage), `projectLiveProcessesWithSessions`
-   (per-PID mapped-session evidence, match methods, role splits), and
-   `attachProcessResourcesToSessions`, which attributes full process
-   CPU/memory to every attached session and discloses the overlap via
-   `shared_process_count` so aggregates can avoid double counting.
-   `buildRuntimeProcessSummary` / `buildHostAppProcessSummary` roll processes
-   up per tool and per host app.
-7. **Project focus** (`buildProjectFocus`): per-project aggregation with an
-   attention basis that switches from `process_count` to `session_count` when
-   any PID maps to multiple projects; attribution precedence is
-   `transcript_project` > `transcript_cwd` > `transcript_path` >
-   `config_root_parent` > `unassigned`, each with a fixed confidence level and
-   human-readable reasons. `buildCandidateWorkitems` groups sessions by
-   project + tool + freshness bucket, deduping process counts by PID evidence.
-8. **Coordination risk** (`buildCoordinationRisk`): observed-posture signals
-   only (top project share, stale sessions, unmatched processes, recent
-   session churn, project spread, observed peak ratio, duplicate-overlap
-   suspicion, low-confidence mapping, candidate-workitem coverage). Severity
-   is always `observed`; the language stays evidence-based.
-9. **Diagnostics** (`diagnostics.go`): anomaly signals (coordination risk plus
-   system thresholds: CPU ≥ 85% warn, memory ≥ 85% warn, packet issue > 1%
-   info), evidence gaps (unmapped PIDs, low-confidence sessions, deferred
-   scans, parse errors, sampler caveats, missing token usage), baselines
-   (mapping coverage ok ≥ 80 / watch ≥ 60, recent-movement share,
-   low-confidence count, token-measured sessions), and capability states.
-   Unavailable metrics stay unavailable; they are never converted to zero
-   (`metric_registry.go` documents the missing-state contract per metric).
+The tray and cold HTTP reads bind the refresh slot before scanning. A single
+commit path checks the last complete sample before appending history. It
+reuses an already published slot and rejects an older observation that arrives
+late. Partial scans never claim a durable slot.
 
 ## 3. Persistence (`history.go`, `throughput_history.go`, `internal/trajectory`)
 
@@ -363,81 +201,79 @@ One snapshot build, in order:
   stable; current runtime reads only the current block format. Whole-shadow
   cutover belongs to older fact/projection migrations, not this in-place upgrade.
 
-## 4. Delivery (`server.go`, `tray.go`)
+## 4. Delivery
 
-- **Refresh slots**: time is bucketed into slots of the refresh interval
-  (floor 30s), with slot ids like `300s:2026-07-26T10:05:00Z`. The refresh
-  loop in `tray.go` claims one slot at a time (`pendingSlot` / `activeSlot` /
-  `lastSlot` dedupe), so repeated `/api/refresh` calls inside one slot are
-  coalesced instead of stacking scans. Snapshot builds run under a context
-  timeout of `clamp(lookback/10, 90s, 5m)` in the background loop and
-  `clamp(lookback/10, 45s, 5m)` for on-demand builds.
-- **ETag model**: `/api/snapshot` uses the quoted refresh slot id as the ETag
-  (also exposed as `X-Refresh-Slot-ID`). Conditional requests short-circuit to
-  `304` *before* the sanitize pass runs.
-- **Sanitize layer**: `sanitizeSnapshotForClient` strips local roots, the
-  history store path, transcript paths, and app bundle paths; reduces absolute
-  paths and `file://` URLs to their base names; and redacts command lines to
-  executable + flags (`--flag=<value>`) + known identity words + `...`.
-  `clientSnapshotJSON` caches the sanitized, encoded snapshot per refresh
-  slot, and `internal/httpencoding` provides a separately cached gzip
-  representation negotiated through `Accept-Encoding`. Repeated polls within
-  one slot therefore skip both sanitization and compression
-  (`snapshotSanitizePasses` is the test hook for the former). See
-  `api-reference.md` for per-endpoint details.
-- All state-changing endpoints are POST-only and reject cross-origin browser
-  calls (`sameOriginRequest`); requests without an Origin/Referer header
-  (curl, the native shell) stay allowed. A top-level wrapper rejects any
-  `.`/`..` path segment. The listener binds `127.0.0.1:8642` and falls back to
-  an ephemeral port when the address is taken (`listenWithFallback`).
-  `localhost` is normalized to `127.0.0.1`; wildcard and non-loopback listen
-  addresses are rejected.
-- **Shutdown ownership**: `trayApp.run` invokes the idempotent `onExit` after
-  the native systray loop returns, covering macOS quit paths that do not invoke
-  the callback themselves. Shutdown cancels refresh, menu, and heartbeat loops
-  and joins them before releasing the evidence index, token sampler, and system
-  resource sampler.
+- `tray.go` starts the samplers, HTTP server and menu. `tray_refresh.go` keeps
+  one active and one pending refresh slot. Repeated requests for the active,
+  pending or last completed slot share that slot ID. Slots span at least 30s.
+  The background scan timeout is `clamp(lookback/10, 90s, 5m)`.
+- `server.go` registers the routes. `server_loopback.go` restricts the listener
+  and request hosts to loopback and checks browser origins on control POSTs.
+  Trajectory enforces its own origin and access rules. The default listener is
+  `127.0.0.1:8642` and uses an ephemeral loopback port if occupied.
+- `server_snapshot.go` serves the last complete observation or runs a cold scan
+  with a timeout of `clamp(lookback/10, 45s, 5m)`. A matching slot ETag returns
+  `304` before redaction. The response cache shares JSON and optional gzip
+  bytes by slot and generation time. Incomplete evidence gets `no-store` and
+  no ETag, so a subsequent complete scan can use the same slot. Only complete
+  observations enter history.
+- `server_redaction.go` projects public settings and redacts copies of shared
+  records. `server_redaction_text.go` handles command arguments and paths.
+  `server_assets.go` serves the embedded UI. `server_apps.go` resolves icons
+  and opens observed host apps. See the [API reference](api-reference.md).
+- `tray_shutdown.go` runs cleanup once, whether invoked by the native exit
+  callback or after the systray loop returns. It cancels refreshes and waits
+  up to 5s in total for the menu, refresh, status, paint and heartbeat workers.
+  It then closes the popover and HTTP service, stops the token sampler, joins
+  archive recovery, closes Trajectory and releases the evidence index and
+  system sampler.
 
 ## 5. Consumers
 
-- **Web UI** (`ui/src/main.tsx`): a single embedded React bundle serves both
-  `/` (popover view) and `/dashboard`; the view is chosen by pathname. Snapshot
-  transport, refresh scheduling, ETag state, visibility gating, and viewport
-  restoration are owned by `ui/src/snapshot/useSnapshotController.ts`. Each
-  auto-refresh cycle POSTs `/api/refresh` (passing the selected
-  `interval_ms`), then polls `/api/snapshot` with `If-None-Match` until the
-  returned slot appears, backing off 0.5s→8s (~15.5s budget). The cycle
-  interval is user-selected (default 5m; 30s/60s/2m/5m/manual); auto refresh
-  is paused entirely while the surface is hidden, and reader interaction
-  (recent clicks/scrolls, expanded rows, the trend/diagnostics popover views)
-  defers the next cycle to a 60s floor so the UI never repaints mid-read.
-  When a hidden surface becomes visible again, a snapshot older than
-  max(5m, interval) triggers an immediate refresh. The System deck
-  additionally polls `/api/system-resources` every 2s while visible
-  (`ui/src/system/useLiveSystemResources.ts`).
+- **Web UI**. `ui/src/main.tsx` composes the popover at `/` and the workbench
+  at `/dashboard`. The shell owns host messages, resize, panel loading and
+  refresh controls. `popover/` handles live scopes and hover inspectors.
+  `dashboard/` renders the full Live report. Both reuse `projects/`,
+  `processes/` and `lib/metricSemantics.ts` for evidence and metric selection.
+  The style entry point loads the shared base before surface overrides.
+- **Workbench**. `workbench/` manages Traces, Knowledge and Live. The route
+  stores `tab`, `trace`, `event` and `q`. Protected views use the same access
+  check as the popover and load records through `traj.query` and `traj.get`.
+  Losing access unmounts the reader. Live requires no content authorization.
+- **Snapshot refresh**. `snapshot/useSnapshotController.ts` owns the complete
+  snapshot, pending scan progress, ETag and scheduling. `snapshot/refresh.ts`
+  requests a slot from `/api/refresh` and waits for it on `/api/snapshot`
+  with delays from 0.5 to 8 seconds. Partial responses only update progress.
+  Automatic reads use the ETag and preserve the viewport and focus.
+  Cadences are 30s, 60s, 2m, 5m (default) and manual. Reading defers automatic
+  refreshes to a 60s minimum. Hiding pauses automatic refreshes. Returning
+  requests a refresh when the selected interval has elapsed. A manual request
+  can finish while hidden. The System view samples `/api/system-resources`
+  every two seconds while visible.
 - **Native popover** (`native_popover_darwin.go` / `.m` / `.h`): on darwin+cgo
   builds the status-item click opens an NSPanel hosting a WKWebView pointed at
   the same loopback popover URL — there is **no second data path**; the
   popover is the web UI. The web view exposes two script message handlers:
   `agentLoadResize` (panel resize, clamped to the screen) and
-  `agentLoadAction` (`close` / `open_dashboard` / `quit`); navigation is
+  `agentLoadAction` (`close` / `open_dashboard` / `quit`; `open_dashboard`
+  may carry a workbench `query` whose `tab`, `trace`, `event` and `q` items,
+  1–512 characters each, are copied onto the dashboard URL); navigation is
   restricted to the server's own loopback origin, and external links open in
   the default browser. `native_popover_stub.go` makes non-darwin builds fall
   back to opening the dashboard in a browser.
-- **Tray text rendering** (`tray.go`): the systray title shows `Idle` or
-  `<active>A <sessions>S`, the template icon is an 18×18 PNG with three bars
-  (active bursts / sessions / PIDs), and the tooltip plus menu rows render the
-  live-field counts, top project focus, today/7d peaks, and a meta line with
-  transcript-scan stats (cache hit, parsed/deferred/tail counts, foreground
-  window). Menu actions: Open Dashboard, Refresh Now, Quit.
+- **Menu bar** (`tray_status.go`) shows recent activity, known sessions,
+  memory and disk use, output tokens per second, and network rates on the
+  native two-line display. Menu rows add project focus, daily and weekly
+  peaks and scan coverage. `tray.go` handles Open Dashboard, Refresh Now
+  and Quit.
 
 ## 6. Cadence table
 
 | What | Cadence | Owner |
 | --- | --- | --- |
-| Full snapshot refresh (ps + lsof + transcript scan + aggregation) | one per refresh slot; default 5m, selectable 30s/60s/2m/5m/manual; slot floor 30s | `tray.go` `refreshLoop` |
-| On-demand snapshot build | only when no cached snapshot exists (cold start) | `server.go` `snapshotForInternalUse` |
-| Transcript scan TTL cache | 60s (`-cache-ttl`) | `transcripts.go` |
+| Background snapshot refresh | At startup and per requested slot, default timer 5m, slot floor 30s | `tray_refresh.go` |
+| On-demand snapshot build | Cold start without a cached snapshot | `server_snapshot.go` |
+| Transcript scan TTL cache | 60s (`-cache-ttl`) | `transcripts_cache.go` |
 | Foreground transcript window | `idle_gap × 80`, clamped 2h–6h (default 2h); older files deferred | `transcripts.go` |
 | Background system resource sampler | 2s | `system_resources.go` |
 | Background output-token sampler | 30s; trailing window 300s; stale after 5m | `live_token_rate.go` |
@@ -445,7 +281,8 @@ One snapshot build, in order:
 | UI `/api/system-resources` poll | 2s while the System deck is visible | `ui/src/system/useLiveSystemResources.ts` |
 | UI `/api/live-token-rate` poll | 30s while the popover or dashboard is visible | `ui/src/live/useLiveTokenRate.ts` |
 | Per-PID disk I/O rates | delta per process-scan batch | `process_io.go` |
-| Main history JSONL append | once per built snapshot | `tray.go`, `history.go` |
+| Main history JSONL append | Once per committed snapshot | `tray_refresh.go`, `history.go` |
 | Throughput minute-fact append | once per fully covered closed minute | `live_token_rate.go`, `throughput_history.go` |
 | History retention / compaction | 30d in-memory retention; history compaction at load; throughput revision folding at load and during operation | `history.go`, `throughput_history.go`, `throughput_maintenance.go` |
-| Tray title/menu/tooltip update | after each background refresh | `tray.go` |
+| Tray status and tooltip | Every 2s and on refresh | `tray_status.go` |
+| Tray menu rows | On background refresh | `tray_status.go` |

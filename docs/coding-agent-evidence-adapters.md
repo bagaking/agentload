@@ -50,7 +50,7 @@ slot. A nil slot renders `unsupported` — never an inferred parity.
 | --- | --- | --- | --- | --- | --- | --- |
 | claude | supported | supported | supported | supported | supported | `projects/**/*.jsonl` |
 | codex | supported | supported | supported | supported | supported | `sessions/YYYY/MM/DD/rollout-*.jsonl` |
-| cursor | unsupported | unsupported | unsupported | unsupported | unsupported | none |
+| cursor | unsupported | supported | supported | unsupported | supported | `projects/<workspace>/agent-transcripts/<conversation>/<conversation>.jsonl`<br>`projects/<workspace>/agent-transcripts/<conversation>/subagents/<id>.jsonl` |
 | gemini | supported | supported | supported | supported | unsupported | `tmp/**/chats/session-*.json(l)`<br>`antigravity-cli/brain/<session>/.system_generated/logs/transcript.jsonl` |
 | grok | supported | supported | supported | supported | supported | `sessions/<cwd>/<session>/updates.jsonl` |
 | hermes | supported | supported | supported | unsupported | unsupported | `state.db (read-only)` |
@@ -59,7 +59,7 @@ slot. A nil slot renders `unsupported` — never an inferred parity.
 | pi | supported | supported | supported | supported | unsupported | `agent/sessions/**.jsonl`<br>`agent/session-artifacts/**.jsonl` |
 | trae | supported | supported | supported | supported | supported | `sessions/**/*.jsonl` |
 
-- **cursor**: host-app ancestry only: CLI transcripts carry no timestamp or token field, and IDE per-message counters are all zero
+- **cursor**: records carry no token, model or per-step time field, so throughput and step durations are unavailable; transcripts are written in batches, so recent movement can lag and idle sessions are not flagged for review; the Cursor app process stays host-app evidence
 - **gemini**: the antigravity root carries created_at but no token field of any kind, so it contributes session spans only
 - **grok**: usage is per-turn, not cumulative, and is repeated under usage.modelUsage.<model>
 - **hermes**: usage is database-backed and not decoded
@@ -84,11 +84,11 @@ slot. A nil slot renders `unsupported` — never an inferred parity.
 | codex | `workspace_context` | observed | transcript/project evidence |
 | codex | `consented_telemetry` | not_configured | runtime telemetry is opt-in |
 | cursor | `presence_resources` | unavailable | process identity |
-| cursor | `sessions_roles` | unavailable | evidence discovery<br>transcript evidence |
-| cursor | `recent_movement` | unavailable | transcript event timestamps |
+| cursor | `sessions_roles` | observed | evidence discovery<br>transcript evidence |
+| cursor | `recent_movement` | partial | user-turn timestamps (minute precision)<br>transcript file modification time |
 | cursor | `tokens_cost` | unavailable | output usage decoder |
 | cursor | `quota_windows` | unavailable | no local quota ledger registered |
-| cursor | `workspace_context` | unavailable | transcript/project evidence |
+| cursor | `workspace_context` | observed | transcript/project evidence |
 | cursor | `consented_telemetry` | not_configured | runtime telemetry is opt-in |
 | gemini | `presence_resources` | observed | process identity |
 | gemini | `sessions_roles` | observed | evidence discovery<br>transcript evidence |
@@ -156,20 +156,46 @@ tests.
 - Hermes support reads session rows from `~/.hermes/state.db` in read-only mode.
   It preserves parent-session role metadata and stored token totals, emitting
   one `SessionTrace` per database session.
-- Cursor is preserved as generic `.app` ancestry on an already verified coding
-  agent process. The Cursor host process itself does not create an agent session
+- The Cursor app is preserved as generic `.app` ancestry on an already verified
+  coding agent process. The app process itself never creates an agent session
   or throughput source.
-- Cursor transcript and usage support stay off for a measured reason, not an
-  unexamined one. Its CLI transcripts
-  (`~/.cursor/projects/<path-encoded>/agent-transcripts/<uuid>/<uuid>.jsonl`)
-  carry exactly two keys per line, `role` and `message`: across all 33 files on
-  the survey machine, zero contained a timestamp or token field. `nonEmptyTrace`
-  drops any trace without event times, so there is nothing to parse. On the IDE
-  side the schema has the fields but not the values — per-message `tokenCount`
-  is zero across all 13990 stored messages and `usageData` is empty for all 92
-  conversations. The only populated number, `promptTokenBreakdown.totalUsedTokens`,
-  measures current context occupancy rather than consumption; rendering it as
-  throughput would be fabrication.
+- Cursor agent transcripts are limited evidence. Accepted scope: 实时视图按项目
+  显示 Cursor 会话，最近活动取文件修改时间；Trace 工作台和知识库能打开 Cursor
+  对话；吞吐和逐步耗时标为不可用。
+- `~/.cursor/projects/<workspace>/agent-transcripts/<conversation>/<conversation>.jsonl`
+  is one conversation, and `<conversation>/subagents/<id>.jsonl` is one subagent
+  it launched, whose parent is that conversation. A line is `role` plus
+  `message.content` blocks (`text`, or `tool_use` with `name` and `input`), or a
+  `turn_ended` record with `status` and `error` when a turn stops abnormally.
+  Lines carry no message, turn or call id, no tool result, and no model, token
+  usage or per-record time.
+- Cursor times come from two sources only: the `<timestamp>` tag that opens a
+  user turn, recorded to the minute with its UTC offset, and the transcript
+  file modification time. Assistant steps and tool calls stay untimed in the
+  trace workbench, so step durations are not computed. The adapter has no usage
+  decoder, so Cursor sessions never enter output throughput.
+- Cursor writes a transcript in batches, not as each step happens: an active
+  conversation can go over an hour without a write. Recent movement therefore
+  lags real work, and an idle Cursor session is not reported as waiting for
+  review.
+- The workspace directory name drops the leading `/` and replaces every
+  character other than an ASCII letter or digit with `-`, so it cannot be
+  decoded on its own. The project comes from an absolute tool-input path whose
+  ancestor encodes to that name, which still works after the workspace is
+  deleted, or else from the one existing directory that encodes to it. No match
+  or several matches leave the session `unassigned`; `empty-window` holds
+  windows without a folder and names no project.
+- Cursor's IDE database is not read: its schema has token fields but no values
+  (per-message `tokenCount` was zero across all 13990 stored messages and
+  `usageData` empty for all 92 conversations on the survey machine), and the
+  only populated number, `promptTokenBreakdown.totalUsedTokens`, measures
+  context occupancy rather than consumption. Cursor's own hook logs are not
+  read either: they are the app's internal diagnostics.
+- Cursor usage stays unavailable: Cursor shows sessions and activity, and its
+  usage is not imported. Cursor account usage, whether fetched with the Cursor
+  login or imported from a CSV exported from Cursor's dashboard, covers the
+  whole account across devices and carries no conversation id, so it cannot be
+  attributed to the sessions and projects Agent Load shows.
 - Gemini CLI support reads the `~/.gemini/tmp/**/chats/session-*` JSON/JSONL
   files. It derives project paths from message `cwd` and subtracts cached input
   before publishing input/output/reasoning totals. Its per-message output
