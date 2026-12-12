@@ -4,12 +4,12 @@ go 1.26.10
 
 require (
 	fyne.io/systray v1.12.2
-	github.com/bits-and-blooms/bloom/v3 v3.7.1
+	github.com/bits-and-blooms/bloom/v3 v3.7.2
 	github.com/fsnotify/fsevents v0.2.0
 	github.com/goccy/go-json v0.12.0
-	go.etcd.io/bbolt v1.5.0
-	golang.org/x/sys v0.49.0
-	modernc.org/sqlite v1.61.1
+	go.etcd.io/bbolt v1.5.1
+	golang.org/x/sys v0.51.0
+	modernc.org/sqlite v1.64.0
 )
 
 require (
