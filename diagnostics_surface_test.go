@@ -2,6 +2,7 @@ package main
 
 import (
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -105,7 +106,7 @@ func TestEveryDiagnosticSignalSourceHasLocalizedCopy(t *testing.T) {
 // a metric_key, and buildEvolutionRows pairs an insight with a signal by
 // comparing the two for equality. diagnosticMetricForRisk is the only thing
 // standing between a risk kind and that join, and it was a switch whose default
-// returned "" -- so a kind that was renamed at the emission site (observer.go
+// returned "" -- so a kind that was renamed at the emission site (observer_risk.go
 // emits duplicate_overlap_candidates; the switch still read duplicate_overlap)
 // silently lost its family, and every signal built from it became unjoinable
 // and unlabelled. Nothing failed: "" is a legal value for an omitempty field.
@@ -171,7 +172,7 @@ func TestRiskSwitchesNameNoKindNobodyEmits(t *testing.T) {
 	for _, fn := range []string{"diagnosticTitleForRisk", "diagnosticMetricForRisk"} {
 		for _, kind := range switchCaseKinds(t, source, fn) {
 			if !emitted[kind] {
-				t.Errorf("%s has a case for %q, which observer.go never emits.\n"+
+				t.Errorf("%s has a case for %q, which observer never emits.\n"+
 					"The branch is dead and the kind that replaced it falls through to the default.",
 					fn, kind)
 			}
@@ -201,19 +202,36 @@ func switchCaseKinds(t *testing.T, source, fn string) []string {
 	return kinds
 }
 
-// riskSignalKinds scans the kinds observer.go actually emits into
-// CoordinationRisk.Signals. It deliberately reads only observer.go: those are
-// the kinds that flow through diagnosticMetricForRisk.
+// Read production sources only. Test fixtures deliberately spell out risk
+// kinds and cannot establish whether any production code actually emits one.
+func observerSources(t *testing.T) []string {
+	t.Helper()
+	files, err := filepath.Glob("observer*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sources []string
+	for _, file := range files {
+		if !strings.HasSuffix(file, "_test.go") {
+			sources = append(sources, file)
+		}
+	}
+	return sources
+}
+
 func riskSignalKinds(t *testing.T) []string {
 	t.Helper()
-	raw, err := os.ReadFile("observer.go")
-	if err != nil {
-		t.Fatalf("read observer.go: %v", err)
-	}
 	pattern := regexp.MustCompile(`RiskSignalSnapshot\{\s*Kind:\s*"([a-z0-9_]+)"`)
-	matches := pattern.FindAllStringSubmatch(string(raw), -1)
+	var matches [][]string
+	for _, path := range observerSources(t) {
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatalf("read %s: %v", path, err)
+		}
+		matches = append(matches, pattern.FindAllStringSubmatch(string(raw), -1)...)
+	}
 	if len(matches) < 5 {
-		t.Fatalf("found only %d risk signal kinds in observer.go -- the scan pattern has drifted", len(matches))
+		t.Fatalf("found only %d risk signal kinds in observer sources -- the scan pattern has drifted", len(matches))
 	}
 	kinds := make([]string, 0, len(matches))
 	for _, match := range matches {
@@ -296,7 +314,7 @@ func TestEvolutionInsightsNameSignalsThatExist(t *testing.T) {
 // adds a kind, which is exactly the step this test exists to not rely on.
 func diagnosticSignalKinds(t *testing.T) []string {
 	t.Helper()
-	sources := []string{"diagnostics.go", "observer.go"}
+	sources := append(observerSources(t), "diagnostics.go")
 	pattern := regexp.MustCompile(`Kind:\s*"([a-z0-9_]+)"`)
 	seen := map[string]bool{}
 	kinds := []string{}

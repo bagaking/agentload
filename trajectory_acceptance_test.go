@@ -41,6 +41,7 @@ func trajectoryAcceptanceApp(t *testing.T, root string) (*trayApp, *httptest.Ser
 	cfg.GrokRoots = []string{filepath.Join(root, "grok")}
 	cfg.GeminiRoots = nil
 	cfg.OpenCodeRoots = nil
+	cfg.CursorRoots = nil
 	cfg.HermesRoots = nil
 	cfg.OpenClawRoots = nil
 	cfg.PiRoots = nil
@@ -252,6 +253,13 @@ func TestTrajectoryUIFixture(t *testing.T) {
 	if root == "" {
 		root = t.TempDir()
 	}
+	// A dashboard refresh must only see fixture evidence, even when real
+	// agents on this machine have open transcripts outside the fixture roots.
+	originalDiscover := discoverLiveProcessesFunc
+	discoverLiveProcessesFunc = func(context.Context, *codingAgentRegistry) ([]snapshot.LiveProcess, []string) {
+		return nil, nil
+	}
+	t.Cleanup(func() { discoverLiveProcessesFunc = originalDiscover })
 	app, server := trajectoryAcceptanceApp(t, root)
 	if err := privateJSON(path, trajectoryInstance{Endpoint: server.URL, Token: app.trajectoryAccess.token, PID: os.Getpid()}); err != nil {
 		t.Fatal(err)

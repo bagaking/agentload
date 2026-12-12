@@ -217,13 +217,19 @@ func TestLimitedAdaptersExposeOnlyVerifiedCapabilities(t *testing.T) {
 			t.Fatalf("adapter %s must expose discovery and transcript parsing", agentID)
 		}
 	}
+	// The Cursor app process is host-app evidence, and its transcripts carry no
+	// token field: transcript evidence only.
 	for _, agentID := range []string{"cursor"} {
 		index, registered := registry.byID[agentID]
 		if !registered {
-			t.Fatalf("identity-only adapter %s is not registered", agentID)
+			t.Fatalf("transcript-only adapter %s is not registered", agentID)
 		}
-		if capabilities := registry.adapters[index].Capabilities; capabilities.Process != nil || capabilities.Discovery != nil || capabilities.Transcript != nil || capabilities.Usage != nil {
-			t.Fatalf("identity-only adapter %s fabricated capabilities: %+v", agentID, capabilities)
+		capabilities := registry.adapters[index].Capabilities
+		if capabilities.Process != nil || capabilities.Usage != nil {
+			t.Fatalf("transcript-only adapter %s fabricated capabilities: %+v", agentID, capabilities)
+		}
+		if capabilities.Discovery == nil || capabilities.Transcript == nil || capabilities.Trajectory == nil {
+			t.Fatalf("transcript-only adapter %s must expose discovery, transcript and trajectory: %+v", agentID, capabilities)
 		}
 	}
 	if file, ok := registry.transcriptFileForPath(filepath.Join("fixtures", ".gemini", "sessions", "session.jsonl")); ok {
@@ -379,7 +385,7 @@ func TestResumeSessionHintReachesLiveSessionMapping(t *testing.T) {
 		SessionHints: extractSessionHints(`claude --resume ` + sessionID),
 	}}
 
-	sessions, notes := buildLiveSessionsAt(processes, &snapshot.TranscriptData{Traces: map[string]*snapshot.SessionTrace{}}, 90*time.Second, now)
+	sessions, _, notes := buildLiveSessionsAt(processes, &snapshot.TranscriptData{Traces: map[string]*snapshot.SessionTrace{}}, 90*time.Second, now)
 	if len(notes) != 1 || !slices.Contains(notes, "1 live sessions lack transcript timing, so active burst concurrency is conservative.") {
 		t.Fatalf("expected only the untraced-session note, got %#v", notes)
 	}

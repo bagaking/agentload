@@ -55,6 +55,12 @@ type codingAgentAdapter struct {
 	// test pins the rendered result, so drift shows up as a failing doc diff
 	// rather than a silent one.
 	Evidence []string
+	// MovementEvidence names what recent movement rests on when the transcript
+	// does not timestamp every record. Setting it makes that signal family
+	// partial instead of claiming per-event timestamps, and partial evidence
+	// can show that a session moved, never that it stopped: its idle sessions
+	// are not reported as waiting for review.
+	MovementEvidence []string
 	// Note qualifies the row in the generated capability matrix: why a slot is
 	// absent, or which trap a present one carries. Held here so the published
 	// matrix has a single owner in code.
@@ -89,6 +95,7 @@ func (r *codingAgentRegistry) snapshotConfig(base snapshot.SnapshotConfig, obser
 	base.GrokRoots = append([]string(nil), roots["grok"]...)
 	base.GeminiRoots = append([]string(nil), roots["gemini"]...)
 	base.OpenCodeRoots = append([]string(nil), roots["opencode"]...)
+	base.CursorRoots = append([]string(nil), roots["cursor"]...)
 	base.HermesRoots = append([]string(nil), roots["hermes"]...)
 	base.OpenClawRoots = append([]string(nil), roots["openclaw"]...)
 	base.PiRoots = append([]string(nil), roots["pi"]...)
@@ -190,8 +197,19 @@ func defaultCodingAgentRegistry(cfg Config) *codingAgentRegistry {
 			},
 		},
 		codingAgentAdapter{
-			ID:   "cursor",
-			Note: "host-app ancestry only: CLI transcripts carry no timestamp or token field, and IDE per-message counters are all zero",
+			ID:    "cursor",
+			Roots: cfg.CursorRoots,
+			Evidence: []string{
+				"projects/<workspace>/agent-transcripts/<conversation>/<conversation>.jsonl",
+				"projects/<workspace>/agent-transcripts/<conversation>/subagents/<id>.jsonl",
+			},
+			MovementEvidence: []string{"user-turn timestamps (minute precision)", "transcript file modification time"},
+			Note:             "records carry no token, model or per-step time field, so throughput and step durations are unavailable; transcripts are written in batches, so recent movement can lag and idle sessions are not flagged for review; the Cursor app process stays host-app evidence",
+			Capabilities: agentCapabilities{
+				Discovery:  cursorTranscriptDiscovery{},
+				Transcript: newCursorTranscriptParser(),
+				Trajectory: trajectory.CursorDecoder{},
+			},
 		},
 		codingAgentAdapter{
 			ID:       "hermes",
@@ -316,6 +334,16 @@ func (r *codingAgentRegistry) usageDecoder(id string) (agentOutputUsageDecoder, 
 		return nil, false
 	}
 	return r.adapters[index].Capabilities.Usage, true
+}
+
+func (r *codingAgentRegistry) partialMovement(id string) bool {
+	if r == nil {
+		return false
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	index, ok := r.byID[id]
+	return ok && len(r.adapters[index].MovementEvidence) > 0
 }
 
 func (r *codingAgentRegistry) hasUsageRoots() bool {

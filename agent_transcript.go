@@ -1,98 +1,114 @@
 package main
 
 import (
-	"agentload/internal/snapshot"
 	"fmt"
 	"net/url"
 	"path/filepath"
 	"regexp"
 	"strings"
+
+	"agentload/internal/snapshot"
 )
 
 var codexRolloutSessionPattern = regexp.MustCompile(`^rollout-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-(.+)$`)
 
+type traceLines = func(string, func([]byte) bool) error
+
 type builtinTranscriptParser struct {
-	parse     transcriptParseFunc
-	parseTail transcriptParseFunc
-	append    transcriptAppendParseFunc
+	read      func(path string, lines traceLines) (*snapshot.SessionTrace, error)
+	append    func(snapshot.TranscriptFile, *snapshot.SessionTrace, int64) (*snapshot.SessionTrace, error)
 	canAppend func(snapshot.TranscriptFile) bool
 }
 
 func (p builtinTranscriptParser) Parse(file snapshot.TranscriptFile) (*snapshot.SessionTrace, error) {
-	if p.parse == nil {
-		return nil, fmt.Errorf("transcript parsing is unsupported")
-	}
-	return p.parse(file)
+	return p.read(file.Path, forEachJSONLLine)
 }
 
 func (p builtinTranscriptParser) ParseTail(file snapshot.TranscriptFile) (*snapshot.SessionTrace, error) {
-	if p.parseTail == nil {
-		return nil, fmt.Errorf("transcript tail parsing is unsupported")
-	}
-	return p.parseTail(file)
+	return p.read(file.Path, forEachRecentJSONLTailLine)
 }
 
 func (p builtinTranscriptParser) ParseAppend(file snapshot.TranscriptFile, base *snapshot.SessionTrace, offset int64) (*snapshot.SessionTrace, error) {
-	if p.append == nil {
-		return nil, fmt.Errorf("transcript append parsing is unsupported")
-	}
 	return p.append(file, base, offset)
 }
 
 func (p builtinTranscriptParser) CanAppend(file snapshot.TranscriptFile) bool {
-	return p.canAppend != nil && p.canAppend(file)
+	return p.canAppend(file)
+}
+
+// A JSONL adapter supplies only the path-derived identity and record decoder.
+// Full, tail and incremental reads share the same finalization and error rules.
+func newJSONLTranscriptParser(tool string, seed func(string) *snapshot.SessionTrace, decode func(*snapshot.SessionTrace, []byte)) builtinTranscriptParser {
+	read := func(trace *snapshot.SessionTrace, lines traceLines) (*snapshot.SessionTrace, error) {
+		if err := lines(trace.Path, func(line []byte) bool {
+			decode(trace, line)
+			return true
+		}); err != nil {
+			return nil, err
+		}
+		finalizeTrace(trace)
+		return nonEmptyTrace(trace), nil
+	}
+	return builtinTranscriptParser{
+		read: func(path string, lines traceLines) (*snapshot.SessionTrace, error) {
+			return read(seed(path), lines)
+		},
+		append: func(file snapshot.TranscriptFile, base *snapshot.SessionTrace, offset int64) (*snapshot.SessionTrace, error) {
+			if err := validateTranscriptAppend(base, offset); err != nil {
+				return nil, err
+			}
+			trace := cloneSessionTrace(base)
+			trace.Tool, trace.Path = tool, file.Path
+			return read(trace, func(path string, visit func([]byte) bool) error {
+				return forEachJSONLLineFromOffset(path, offset, visit)
+			})
+		},
+		canAppend: func(snapshot.TranscriptFile) bool { return true },
+	}
 }
 
 func newClaudeTranscriptParser() agentTranscriptParser {
-	return builtinTranscriptParser{
-		parse: func(file snapshot.TranscriptFile) (*snapshot.SessionTrace, error) {
-			return parseClaudeTrace(file.Path)
-		},
-		parseTail: parseClaudeTraceTail,
-		append:    parseClaudeTraceAppend,
-		canAppend: func(snapshot.TranscriptFile) bool { return true },
-	}
+	return newJSONLTranscriptParser("claude", func(path string) *snapshot.SessionTrace {
+		trace := &snapshot.SessionTrace{Tool: "claude", Path: path, SessionID: genericTranscriptSessionID(path), IndependentlyRun: true}
+		setTraceProjectName(trace, extractClaudeProjectFromPath(path), "transcript_path")
+		return trace
+	}, processClaudeTraceLine)
 }
 
 func newCodexTranscriptParser() agentTranscriptParser {
-	return builtinTranscriptParser{
-		parse: func(file snapshot.TranscriptFile) (*snapshot.SessionTrace, error) {
-			if isCodexLaneTranscript(file.Path) {
-				return parseCodexLaneTrace(file.Path)
-			}
-			return parseCodexTrace(file.Path)
-		},
-		parseTail: func(file snapshot.TranscriptFile) (*snapshot.SessionTrace, error) {
-			if isCodexLaneTranscript(file.Path) {
-				return parseCodexLaneTrace(file.Path)
-			}
-			return parseCodexTraceTail(file)
-		},
-		append:    parseCodexTraceAppend,
-		canAppend: func(file snapshot.TranscriptFile) bool { return !isCodexLaneTranscript(file.Path) },
+	parser := newJSONLTranscriptParser("codex", func(path string) *snapshot.SessionTrace {
+		return &snapshot.SessionTrace{Tool: "codex", Path: path, SessionID: codexTranscriptSessionID(path), IndependentlyRun: true}
+	}, processRolloutTraceLine)
+	// CodexL lane sidecars can change independently of events.jsonl.
+	readRollout := parser.read
+	parser.read = func(path string, lines traceLines) (*snapshot.SessionTrace, error) {
+		if isCodexLaneTranscript(path) {
+			return parseCodexLaneTrace(path)
+		}
+		return readRollout(path, lines)
 	}
+	parser.canAppend = func(file snapshot.TranscriptFile) bool { return !isCodexLaneTranscript(file.Path) }
+	return parser
 }
 
 func newTraeTranscriptParser() agentTranscriptParser {
-	return builtinTranscriptParser{
-		parse: func(file snapshot.TranscriptFile) (*snapshot.SessionTrace, error) {
-			return parseTraeTrace(file.Path)
-		},
-		parseTail: parseTraeTraceTail,
-		append:    parseTraeTraceAppend,
-		canAppend: func(snapshot.TranscriptFile) bool { return true },
-	}
+	return newJSONLTranscriptParser("trae", func(path string) *snapshot.SessionTrace {
+		return &snapshot.SessionTrace{Tool: "trae", Path: path, SessionID: genericTranscriptSessionID(path), IndependentlyRun: true}
+	}, processRolloutTraceLine)
 }
 
 func newGrokTranscriptParser() agentTranscriptParser {
-	return builtinTranscriptParser{
-		parse: func(file snapshot.TranscriptFile) (*snapshot.SessionTrace, error) {
-			return parseGrokTrace(file.Path)
-		},
-		parseTail: parseGrokTraceTail,
-		append:    parseGrokTraceAppend,
-		canAppend: func(snapshot.TranscriptFile) bool { return true },
+	return newJSONLTranscriptParser("grok", newGrokTrace, processGrokTraceLine)
+}
+
+func validateTranscriptAppend(base *snapshot.SessionTrace, offset int64) error {
+	if base == nil {
+		return fmt.Errorf("missing cached trace for append parse")
 	}
+	if offset < 0 {
+		return fmt.Errorf("invalid append offset %d", offset)
+	}
+	return nil
 }
 
 func isCodexLaneTranscript(path string) bool {

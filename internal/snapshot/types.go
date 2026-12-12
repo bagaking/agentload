@@ -82,6 +82,7 @@ type SnapshotConfig struct {
 	GrokRoots            []string `json:"grok_roots"`
 	GeminiRoots          []string `json:"gemini_roots,omitempty"`
 	OpenCodeRoots        []string `json:"opencode_roots,omitempty"`
+	CursorRoots          []string `json:"cursor_roots,omitempty"`
 	HermesRoots          []string `json:"hermes_roots,omitempty"`
 	OpenClawRoots        []string `json:"openclaw_roots,omitempty"`
 	PiRoots              []string `json:"pi_roots,omitempty"`
@@ -433,13 +434,17 @@ type ThroughputTrendSeries struct {
 }
 
 type ThroughputTrendSummary struct {
-	Max           float64  `json:"max"`
-	P95           float64  `json:"p95"`
-	Avg           float64  `json:"avg"`
-	Current       *float64 `json:"current,omitempty"`
-	CurrentAt     string   `json:"current_at,omitempty"`
-	WindowSeconds int      `json:"window_seconds"`
-	SampleCount   int      `json:"sample_count"`
+	// Coverage qualifies Max, P95 and Avg across the original numeric samples.
+	// CurrentCoverage applies only to the fresh sample reported in Current.
+	Coverage        string   `json:"coverage,omitempty"`
+	CurrentCoverage string   `json:"current_coverage,omitempty"`
+	Max             float64  `json:"max"`
+	P95             float64  `json:"p95"`
+	Avg             float64  `json:"avg"`
+	Current         *float64 `json:"current,omitempty"`
+	CurrentAt       string   `json:"current_at,omitempty"`
+	WindowSeconds   int      `json:"window_seconds"`
+	SampleCount     int      `json:"sample_count"`
 }
 
 type TrendPoint struct {

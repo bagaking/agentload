@@ -265,11 +265,12 @@ func TestGrokDiscoveryTakesUpdatesJSONLAndPrunesNonTranscripts(t *testing.T) {
 	}
 }
 
-// Cursor remains process-only; the local transcript-backed adapters must expose
-// transcript support even before they gain a live output decoder.
+// The local transcript-backed adapters must expose transcript support even
+// before they gain a live output decoder. Cursor transcripts have no token
+// field, so Cursor never declares usage.
 func TestVendorsWithoutEvidenceDeclareNoTranscriptOrUsageCapability(t *testing.T) {
 	registry := defaultCodingAgentRegistry(defaultConfig())
-	for _, id := range []string{"gemini", "opencode", "hermes", "openclaw", "pi"} {
+	for _, id := range []string{"gemini", "opencode", "hermes", "openclaw", "pi", "cursor"} {
 		if !registry.hasTranscript(id) {
 			t.Fatalf("%s must declare transcript support", id)
 		}
@@ -279,13 +280,8 @@ func TestVendorsWithoutEvidenceDeclareNoTranscriptOrUsageCapability(t *testing.T
 			t.Fatalf("%s must not declare live usage support for a database-only source", id)
 		}
 	}
-	for _, id := range []string{"cursor"} {
-		if registry.hasTranscript(id) {
-			t.Fatalf("%s must not declare transcript support without an adapter", id)
-		}
-		if _, ok := registry.usageDecoder(id); ok {
-			t.Fatalf("%s must not declare usage support without token evidence on disk", id)
-		}
+	if _, ok := registry.usageDecoder("cursor"); ok {
+		t.Fatal("cursor must not declare usage support without token evidence on disk")
 	}
 	if !registry.hasTranscript("grok") {
 		t.Fatal("grok has timestamped transcripts and must declare transcript support")

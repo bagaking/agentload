@@ -713,6 +713,11 @@ func TestBuildThroughputTrendWindowsCarriesPartialCoverageIntoRollup(t *testing.
 	if !point.HasOutputTokensPerSecond || point.OutputTokensPerSecond <= 0 {
 		t.Fatalf("floor marker must qualify a real rate, not replace it: %+v", point)
 	}
+	var summary map[string]json.RawMessage
+	mustMarshalAndUnmarshalJSON(t, fiveMinutes.Summary, &summary)
+	requireJSONStringValue(t, summary, "coverage", liveTokenRateCoveragePartial)
+	requireJSONStringValue(t, summary, "current_coverage", liveTokenRateCoveragePartial)
+	requireJSONFloat64(t, summary, "current", point.OutputTokensPerSecond)
 
 	// Windows built only from complete minutes stay unqualified.
 	clean := requireThroughputSeries(t, requireTrendWindow(t, buildThroughputTrendWindows([]ThroughputMinuteFact{
@@ -722,6 +727,9 @@ func TestBuildThroughputTrendWindowsCarriesPartialCoverageIntoRollup(t *testing.
 	if got := clean.Points[len(clean.Points)-1].OutputTokenThroughputCoverage; got != "" {
 		t.Fatalf("complete window was labelled %q", got)
 	}
+	var complete map[string]json.RawMessage
+	mustMarshalAndUnmarshalJSON(t, clean.Summary, &complete)
+	requireTrendPointKeysAbsent(t, complete, "coverage", "current_coverage")
 }
 
 func TestBuildThroughputTrendWindowsSummarizesBeforeDisplayReduction(t *testing.T) {
@@ -731,6 +739,8 @@ func TestBuildThroughputTrendWindowsSummarizesBeforeDisplayReduction(t *testing.
 		at := now.Add(-time.Duration(throughputTrendMaxPoints*2-1-index) * time.Minute)
 		minutes = append(minutes, throughputMinuteFact(at, int64(index*60), "alpha"))
 	}
+	// The first display bucket keeps sample zero and skips sample one.
+	minutes[1].Coverage = liveTokenRateCoveragePartial
 
 	oneMinute := requireThroughputSeries(t, requireTrendWindow(t, buildThroughputTrendWindows(minutes, nil, now), "1D"), "minute:60")
 	if oneMinute.Summary == nil || oneMinute.Summary.Max != 479 || oneMinute.Summary.P95 != 455 || oneMinute.Summary.Avg != 239.5 || oneMinute.Summary.SampleCount != 480 {
@@ -739,6 +749,20 @@ func TestBuildThroughputTrendWindowsSummarizesBeforeDisplayReduction(t *testing.
 	if len(oneMinute.Points) >= oneMinute.Summary.SampleCount || len(oneMinute.Points) > throughputTrendMaxPoints {
 		t.Fatalf("summary used reduced series: points=%d summary=%+v", len(oneMinute.Points), oneMinute.Summary)
 	}
+	if oneMinute.Summary.Coverage != liveTokenRateCoveragePartial || oneMinute.Summary.CurrentCoverage != "" || oneMinute.Summary.Current == nil || *oneMinute.Summary.Current != 479 {
+		t.Fatalf("a historical floor must qualify the full summary independently of current: %+v", oneMinute.Summary)
+	}
+}
+
+func TestThroughputSummaryOmitsCurrentCoverageForStaleFloor(t *testing.T) {
+	now := time.Date(2026, 6, 28, 12, 0, 0, 0, time.UTC)
+	minute := throughputMinuteFact(now.Add(-5*time.Minute), 60, "alpha")
+	minute.Coverage = liveTokenRateCoveragePartial
+	series := requireThroughputSeries(t, requireTrendWindow(t, buildThroughputTrendWindows([]ThroughputMinuteFact{minute}, nil, now), "1D"), "minute:60")
+	var summary map[string]json.RawMessage
+	mustMarshalAndUnmarshalJSON(t, series.Summary, &summary)
+	requireJSONStringValue(t, summary, "coverage", liveTokenRateCoveragePartial)
+	requireTrendPointKeysAbsent(t, summary, "current", "current_at", "current_coverage")
 }
 
 func TestBuildThroughputTrendWindowsPreservesGapDuringDisplayReduction(t *testing.T) {

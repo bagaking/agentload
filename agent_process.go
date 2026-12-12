@@ -303,7 +303,7 @@ func newTraeProcessIdentity() agentProcessIdentity {
 		sessionIDHint:      genericTranscriptSessionID,
 		transcriptForSessionID: func(roots []string, sessionID string) (snapshot.TranscriptFile, bool) {
 			// sessionIDHint derives the whole filename stem, but the parsed
-			// trace does not keep it: processTraeTraceLine overwrites SessionID
+			// trace does not keep it: processRolloutTraceLine overwrites SessionID
 			// with session_meta's payload.id, which is the bare uuid on the
 			// command line. So a file resolved here keys to the same session the
 			// argv hint does, and upgrades that row instead of forking one.

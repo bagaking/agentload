@@ -1,36 +1,15 @@
 package main
 
 import (
-	"agentload/internal/snapshot"
-	"context"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
+
+	"agentload/internal/snapshot"
 )
-
-func TestJSONStringField(t *testing.T) {
-	line := []byte(`{"type":"assistant","timestamp":"2026-06-27T12:00:00Z","message":{"cwd":"workspace/project"},"cwd":"workspace/root","sessionId":"abc-123"}`)
-
-	if got := jsonStringField(line, "timestamp"); got != "2026-06-27T12:00:00Z" {
-		t.Fatalf("unexpected timestamp: %q", got)
-	}
-	if got := jsonStringField(line, "sessionId"); got != "abc-123" {
-		t.Fatalf("unexpected session id: %q", got)
-	}
-	if got := jsonNestedStringField(line, "message", "cwd"); got != "workspace/project" {
-		t.Fatalf("unexpected nested cwd: %q", got)
-	}
-}
-
-func TestJSONStringFieldEscaped(t *testing.T) {
-	line := []byte(`{"cwd":"workspace/project \"quoted\"","timestamp":"2026-06-27T12:00:00Z"}`)
-
-	if got := jsonStringField(line, "cwd"); got != `workspace/project "quoted"` {
-		t.Fatalf("unexpected escaped string: %q", got)
-	}
-}
 
 func TestParseCodexTraceCapturesProjectSourceFromCWD(t *testing.T) {
 	dir := t.TempDir()
@@ -39,7 +18,7 @@ func TestParseCodexTraceCapturesProjectSourceFromCWD(t *testing.T) {
 		t.Fatalf("write transcript: %v", err)
 	}
 
-	trace, err := parseCodexTrace(path)
+	trace, err := newCodexTranscriptParser().Parse(snapshot.TranscriptFile{Tool: "codex", Path: path})
 	if err != nil {
 		t.Fatalf("parseCodexTrace: %v", err)
 	}
@@ -61,7 +40,7 @@ func TestParseCodexTraceCapturesExplicitProjectSource(t *testing.T) {
 		t.Fatalf("write transcript: %v", err)
 	}
 
-	trace, err := parseCodexTrace(path)
+	trace, err := newCodexTranscriptParser().Parse(snapshot.TranscriptFile{Tool: "codex", Path: path})
 	if err != nil {
 		t.Fatalf("parseCodexTrace: %v", err)
 	}
@@ -88,7 +67,7 @@ func TestParseCodexTraceCapturesTokenUsage(t *testing.T) {
 		t.Fatalf("write transcript: %v", err)
 	}
 
-	trace, err := parseCodexTrace(path)
+	trace, err := newCodexTranscriptParser().Parse(snapshot.TranscriptFile{Tool: "codex", Path: path})
 	if err != nil {
 		t.Fatalf("parseCodexTrace: %v", err)
 	}
@@ -118,7 +97,7 @@ func TestParseCodexTraceCapturesCumulativeTokenUsage(t *testing.T) {
 		t.Fatalf("write transcript: %v", err)
 	}
 
-	trace, err := parseCodexTrace(path)
+	trace, err := newCodexTranscriptParser().Parse(snapshot.TranscriptFile{Tool: "codex", Path: path})
 	if err != nil {
 		t.Fatalf("parseCodexTrace: %v", err)
 	}
@@ -196,7 +175,7 @@ func TestParseTraeTraceCapturesSessionRoleAndProject(t *testing.T) {
 		t.Fatalf("write transcript: %v", err)
 	}
 
-	trace, err := parseTraeTrace(path)
+	trace, err := newTraeTranscriptParser().Parse(snapshot.TranscriptFile{Tool: "trae", Path: path})
 	if err != nil {
 		t.Fatalf("parseTraeTrace: %v", err)
 	}
@@ -231,7 +210,7 @@ func TestParseCodexTraceCapturesUserThreadSource(t *testing.T) {
 		t.Fatalf("write transcript: %v", err)
 	}
 
-	trace, err := parseCodexTrace(path)
+	trace, err := newCodexTranscriptParser().Parse(snapshot.TranscriptFile{Tool: "codex", Path: path})
 	if err != nil {
 		t.Fatalf("parseCodexTrace: %v", err)
 	}
@@ -243,403 +222,6 @@ func TestParseCodexTraceCapturesUserThreadSource(t *testing.T) {
 	}
 	if !trace.IndependentlyRun {
 		t.Fatalf("expected user codex trace to remain independently run")
-	}
-}
-
-func TestParseTranscriptFileTailKeepsHeadMetadata(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "session.jsonl")
-	head := `{"timestamp":"2026-06-28T10:00:00Z","type":"session_meta","payload":{"id":"codex-session","cwd":"workspace/agentload","thread_source":"subagent","parent_thread_id":"parent-session","agent_nickname":"Review lane","agent_role":"worker"}}` + "\n"
-	padding := `{"timestamp":"2026-06-28T10:01:00Z","payload":{"id":"padding","text":"` + strings.Repeat("x", 700*1024) + `"}}` + "\n"
-	tail := `{"timestamp":"2026-06-28T12:00:00Z","payload":{"id":"codex-session"}}` + "\n"
-	if err := os.WriteFile(path, []byte(head+padding+tail), 0o644); err != nil {
-		t.Fatalf("write transcript: %v", err)
-	}
-
-	trace, err := newCodexTranscriptParser().ParseTail(snapshot.TranscriptFile{Tool: "codex", Path: path})
-	if err != nil {
-		t.Fatalf("parseTranscriptFileTail: %v", err)
-	}
-	if trace == nil {
-		t.Fatalf("expected trace")
-	}
-	if trace.SessionID != "codex-session" || trace.Project != "agentload" {
-		t.Fatalf("expected head metadata to survive tail parse, session=%q project=%q", trace.SessionID, trace.Project)
-	}
-	if trace.ThreadSource != "subagent" || trace.ParentThreadID != "parent-session" {
-		t.Fatalf("expected role metadata from head, source=%q parent=%q", trace.ThreadSource, trace.ParentThreadID)
-	}
-	if trace.AgentNickname != "Review lane" || trace.AgentRole != "worker" {
-		t.Fatalf("expected agent metadata from head, nickname=%q role=%q", trace.AgentNickname, trace.AgentRole)
-	}
-	if trace.LastEvent.IsZero() || !trace.LastEvent.Equal(time.Date(2026, 6, 28, 12, 0, 0, 0, time.UTC)) {
-		t.Fatalf("expected tail event to be included, got last=%s", trace.LastEvent)
-	}
-}
-
-func TestParseTranscriptFileTailKeepsMetadataAfterLargePreamble(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "session.jsonl")
-	preamble := `{"timestamp":"2026-06-28T09:59:00Z","payload":{"id":"preamble","text":"` + strings.Repeat("x", 300*1024) + `"}}` + "\n"
-	metadata := `{"timestamp":"2026-06-28T10:00:00Z","type":"session_meta","payload":{"id":"codex-session","cwd":"workspace/agentload","thread_source":"subagent","parent_thread_id":"parent-session","agent_nickname":"Review lane","agent_role":"worker"}}` + "\n"
-	padding := `{"timestamp":"2026-06-28T10:01:00Z","payload":{"id":"padding","text":"` + strings.Repeat("y", 700*1024) + `"}}` + "\n"
-	tail := `{"timestamp":"2026-06-28T12:00:00Z","payload":{"id":"codex-session"}}` + "\n"
-	if err := os.WriteFile(path, []byte(preamble+metadata+padding+tail), 0o644); err != nil {
-		t.Fatalf("write transcript: %v", err)
-	}
-
-	trace, err := newCodexTranscriptParser().ParseTail(snapshot.TranscriptFile{Tool: "codex", Path: path})
-	if err != nil {
-		t.Fatalf("parseTranscriptFileTail: %v", err)
-	}
-	if trace == nil {
-		t.Fatalf("expected trace")
-	}
-	if trace.SessionID != "codex-session" || trace.Project != "agentload" {
-		t.Fatalf("expected metadata after preamble to survive tail parse, session=%q project=%q", trace.SessionID, trace.Project)
-	}
-	if trace.ThreadSource != "subagent" || trace.ParentThreadID != "parent-session" {
-		t.Fatalf("expected role metadata after preamble, source=%q parent=%q", trace.ThreadSource, trace.ParentThreadID)
-	}
-	if trace.AgentNickname != "Review lane" || trace.AgentRole != "worker" {
-		t.Fatalf("expected agent metadata after preamble, nickname=%q role=%q", trace.AgentNickname, trace.AgentRole)
-	}
-	if trace.LastEvent.IsZero() || !trace.LastEvent.Equal(time.Date(2026, 6, 28, 12, 0, 0, 0, time.UTC)) {
-		t.Fatalf("expected tail event to be included, got last=%s", trace.LastEvent)
-	}
-}
-
-func TestParseTranscriptFileTailKeepsMetadataAfterOversizedPreambleLine(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "session.jsonl")
-	preamble := `{"timestamp":"2026-06-28T09:59:00Z","payload":{"id":"preamble","text":"` + strings.Repeat("x", 2*1024*1024) + `"}}` + "\n"
-	metadata := `{"timestamp":"2026-06-28T10:00:00Z","type":"session_meta","payload":{"id":"codex-session","cwd":"workspace/agentload","thread_source":"subagent","parent_thread_id":"parent-session","agent_nickname":"Review lane","agent_role":"worker"}}` + "\n"
-	padding := `{"timestamp":"2026-06-28T10:01:00Z","payload":{"id":"padding","text":"` + strings.Repeat("y", 700*1024) + `"}}` + "\n"
-	tail := `{"timestamp":"2026-06-28T12:00:00Z","payload":{"id":"codex-session"}}` + "\n"
-	if err := os.WriteFile(path, []byte(preamble+metadata+padding+tail), 0o644); err != nil {
-		t.Fatalf("write transcript: %v", err)
-	}
-
-	trace, err := newCodexTranscriptParser().ParseTail(snapshot.TranscriptFile{Tool: "codex", Path: path})
-	if err != nil {
-		t.Fatalf("parseTranscriptFileTail: %v", err)
-	}
-	if trace == nil {
-		t.Fatalf("expected trace")
-	}
-	if trace.SessionID != "codex-session" || trace.Project != "agentload" {
-		t.Fatalf("expected metadata after oversized preamble to survive tail parse, session=%q project=%q", trace.SessionID, trace.Project)
-	}
-	if trace.ThreadSource != "subagent" || trace.ParentThreadID != "parent-session" {
-		t.Fatalf("expected role metadata after oversized preamble, source=%q parent=%q", trace.ThreadSource, trace.ParentThreadID)
-	}
-	if trace.AgentNickname != "Review lane" || trace.AgentRole != "worker" {
-		t.Fatalf("expected agent metadata after oversized preamble, nickname=%q role=%q", trace.AgentNickname, trace.AgentRole)
-	}
-	if trace.LastEvent.IsZero() || !trace.LastEvent.Equal(time.Date(2026, 6, 28, 12, 0, 0, 0, time.UTC)) {
-		t.Fatalf("expected tail event to be included, got last=%s", trace.LastEvent)
-	}
-}
-
-func TestFileMayContainEventsAfterCutoffUsesTailTimestamp(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "old-tail.jsonl")
-	body := `{"timestamp":"2026-06-20T12:00:00Z","payload":{"id":"old-session"}}` + "\n"
-	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
-		t.Fatalf("write transcript: %v", err)
-	}
-	futureMTime := time.Date(2026, 6, 28, 12, 0, 0, 0, time.UTC)
-	if err := os.Chtimes(path, futureMTime, futureMTime); err != nil {
-		t.Fatalf("set transcript mtime: %v", err)
-	}
-	info, err := os.Stat(path)
-	if err != nil {
-		t.Fatalf("stat transcript: %v", err)
-	}
-
-	cutoff := time.Date(2026, 6, 27, 0, 0, 0, 0, time.UTC)
-	if fileMayContainEventsAfterCutoff(path, info, cutoff) {
-		t.Fatalf("expected old tail timestamp to allow skipping mtime-new transcript")
-	}
-}
-
-func TestFileMayContainEventsAfterCutoffKeepsUnknownTail(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "unknown-tail.jsonl")
-	body := `{"payload":{"id":"no-timestamp"}}` + "\n"
-	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
-		t.Fatalf("write transcript: %v", err)
-	}
-	info, err := os.Stat(path)
-	if err != nil {
-		t.Fatalf("stat transcript: %v", err)
-	}
-
-	cutoff := time.Date(2026, 6, 27, 0, 0, 0, 0, time.UTC)
-	if !fileMayContainEventsAfterCutoff(path, info, cutoff) {
-		t.Fatalf("expected unknown tail timestamp to stay eligible")
-	}
-}
-
-func TestFileMayContainEventsAfterCutoffKeepsRecentTail(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "recent-tail.jsonl")
-	body := `{"timestamp":"2026-06-28T12:00:00Z","payload":{"id":"recent-session"}}` + "\n"
-	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
-		t.Fatalf("write transcript: %v", err)
-	}
-	info, err := os.Stat(path)
-	if err != nil {
-		t.Fatalf("stat transcript: %v", err)
-	}
-
-	cutoff := time.Date(2026, 6, 27, 0, 0, 0, 0, time.UTC)
-	if !fileMayContainEventsAfterCutoff(path, info, cutoff) {
-		t.Fatalf("expected recent tail timestamp to stay eligible")
-	}
-}
-
-func TestTranscriptDataCancelledWaiterReturnsPromptly(t *testing.T) {
-	observer := newObserver(Config{
-		IdleGap:            90 * time.Second,
-		MinInterval:        15 * time.Second,
-		Lookback:           24 * time.Hour,
-		TranscriptCacheTTL: time.Minute,
-	})
-	key := transcriptCacheKey(observer.adapters.roots(), nil, observer.cfg.IdleGap, observer.cfg.MinInterval, observer.cfg.Lookback)
-	// Simulate a scan wedged on a hung volume: the flight never completes.
-	observer.inflight[key] = &transcriptScanFlight{done: make(chan struct{})}
-
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	start := time.Now()
-	data, cached := observer.transcriptData(ctx, nil, time.Now())
-	if elapsed := time.Since(start); elapsed > 2*time.Second {
-		t.Fatalf("cancelled waiter should return promptly, took %s", elapsed)
-	}
-	if cached {
-		t.Fatalf("no cache existed, cached should be false")
-	}
-	if data == nil {
-		t.Fatalf("expected non-nil transcript data")
-	}
-	found := false
-	for _, message := range data.Errors {
-		if strings.Contains(message, "transcript scan wait cancelled") {
-			found = true
-		}
-	}
-	if !found {
-		t.Fatalf("expected cancellation disclosure in errors, got %#v", data.Errors)
-	}
-}
-
-func TestTranscriptDataDoesNotCacheCancelledScan(t *testing.T) {
-	tmp := t.TempDir()
-	codexRoot := filepath.Join(tmp, ".codex")
-	sessionsDir := filepath.Join(codexRoot, "sessions", "2026", "06", "28")
-	if err := os.MkdirAll(sessionsDir, 0o755); err != nil {
-		t.Fatalf("mkdir sessions: %v", err)
-	}
-	path := filepath.Join(sessionsDir, "rollout-2026-06-28T11-30-00-abc.jsonl")
-	if err := os.WriteFile(path, []byte(`{"timestamp":"2026-06-28T11:30:00Z","session_id":"abc"}`+"\n"), 0o644); err != nil {
-		t.Fatalf("write transcript: %v", err)
-	}
-	observer := newObserver(Config{
-		IdleGap:            90 * time.Second,
-		MinInterval:        15 * time.Second,
-		Lookback:           24 * time.Hour,
-		TranscriptCacheTTL: time.Minute,
-		CodexRoots:         []string{codexRoot},
-	})
-
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	data, cached := observer.transcriptData(ctx, nil, time.Now())
-	if cached {
-		t.Fatalf("cancelled scan should not report cached data")
-	}
-	found := false
-	for _, message := range data.Errors {
-		if strings.Contains(message, "transcript scan aborted early") {
-			found = true
-		}
-	}
-	if !found {
-		t.Fatalf("expected aborted-scan disclosure in errors, got %#v", data.Errors)
-	}
-	observer.mu.Lock()
-	cachedData := observer.cache.Data
-	observer.mu.Unlock()
-	if cachedData != nil {
-		t.Fatalf("partial cancelled scan must not populate the transcript cache")
-	}
-}
-
-func TestTranscriptDataHealthyWaiterRetriesIncompleteFlight(t *testing.T) {
-	observer := newObserver(Config{
-		IdleGap:            90 * time.Second,
-		MinInterval:        15 * time.Second,
-		Lookback:           24 * time.Hour,
-		TranscriptCacheTTL: time.Minute,
-	})
-	key := transcriptCacheKey(observer.adapters.roots(), nil, observer.cfg.IdleGap, observer.cfg.MinInterval, observer.cfg.Lookback)
-	flight := &transcriptScanFlight{
-		done: make(chan struct{}),
-		data: &snapshot.TranscriptData{
-			Traces: map[string]*snapshot.SessionTrace{},
-			Errors: []string{"partial owner result"},
-		},
-	}
-	observer.inflight[key] = flight
-
-	result := make(chan *snapshot.TranscriptData, 1)
-	go func() {
-		data, _ := observer.transcriptData(context.Background(), nil, time.Now())
-		result <- data
-	}()
-	time.Sleep(20 * time.Millisecond)
-	observer.mu.Lock()
-	delete(observer.inflight, key)
-	close(flight.done)
-	observer.mu.Unlock()
-
-	select {
-	case data := <-result:
-		for _, message := range data.Errors {
-			if strings.Contains(message, "partial owner result") {
-				t.Fatalf("healthy waiter consumed incomplete flight: %+v", data.Errors)
-			}
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("healthy waiter did not retry incomplete flight")
-	}
-}
-
-func TestTranscriptDataCacheInvalidatesAfterEvidenceMutation(t *testing.T) {
-	now := time.Now().UTC().Truncate(time.Second)
-	root := filepath.Join(t.TempDir(), ".codex")
-	day := filepath.Join(root, "sessions", now.Format("2006"), now.Format("01"), now.Format("02"))
-	firstPath := filepath.Join(day, "first.jsonl")
-	writeDiscoveryFixture(t, firstPath, now)
-	observer := newObserver(Config{
-		CodexRoots:         []string{root},
-		IdleGap:            90 * time.Second,
-		MinInterval:        15 * time.Second,
-		Lookback:           time.Hour,
-		TranscriptCacheTTL: time.Minute,
-	})
-
-	first, firstCached := observer.transcriptData(context.Background(), nil, now)
-	if firstCached || first.CoverageIncomplete || first.ScannedFiles != 1 {
-		t.Fatalf("initial transcript data = cached=%v data=%+v", firstCached, first)
-	}
-	second, secondCached := observer.transcriptData(context.Background(), nil, now)
-	if !secondCached || second.CoverageIncomplete {
-		t.Fatalf("expected a complete cache hit, got cached=%v data=%+v", secondCached, second)
-	}
-
-	secondPath := filepath.Join(day, "second.jsonl")
-	writeDiscoveryFixture(t, secondPath, now.Add(time.Minute))
-	observer.evidenceIndex.recordWatchBatch(evidenceWatchBatch{Complete: true, Paths: []string{secondPath}})
-	third, thirdCached := observer.transcriptData(context.Background(), nil, now)
-	if thirdCached || third.CoverageIncomplete || third.ScannedFiles != 2 {
-		t.Fatalf("evidence mutation reused stale cache: cached=%v data=%+v", thirdCached, third)
-	}
-}
-
-func TestCollectTranscriptCandidatesSurfacesWalkErrors(t *testing.T) {
-	if os.Geteuid() == 0 {
-		t.Skip("permission errors are not observable as root")
-	}
-	tmp := t.TempDir()
-	projectsDir := filepath.Join(tmp, ".claude", "projects")
-	lockedDir := filepath.Join(projectsDir, "locked")
-	if err := os.MkdirAll(lockedDir, 0o755); err != nil {
-		t.Fatalf("mkdir locked dir: %v", err)
-	}
-	if err := os.WriteFile(filepath.Join(lockedDir, "hidden.jsonl"), []byte("{}\n"), 0o644); err != nil {
-		t.Fatalf("write hidden transcript: %v", err)
-	}
-	if err := os.Chmod(lockedDir, 0o000); err != nil {
-		t.Fatalf("chmod locked dir: %v", err)
-	}
-	t.Cleanup(func() { _ = os.Chmod(lockedDir, 0o755) })
-
-	registry := defaultCodingAgentRegistry(Config{ClaudeRoots: []string{filepath.Join(tmp, ".claude")}})
-	_, walkErrors := collectTranscriptCandidates(context.Background(), newTranscriptEvidenceIndex(registry), registry, nil, time.Time{}, time.Time{})
-	found := false
-	for _, message := range walkErrors {
-		if strings.Contains(message, lockedDir) {
-			found = true
-		}
-	}
-	if !found {
-		t.Fatalf("expected walk error mentioning %q, got %#v", lockedDir, walkErrors)
-	}
-}
-
-func TestScanTranscriptsSurfacesWalkErrorsInData(t *testing.T) {
-	if os.Geteuid() == 0 {
-		t.Skip("permission errors are not observable as root")
-	}
-	tmp := t.TempDir()
-	projectsDir := filepath.Join(tmp, ".claude", "projects")
-	lockedDir := filepath.Join(projectsDir, "locked")
-	if err := os.MkdirAll(lockedDir, 0o755); err != nil {
-		t.Fatalf("mkdir locked dir: %v", err)
-	}
-	if err := os.Chmod(lockedDir, 0o000); err != nil {
-		t.Fatalf("chmod locked dir: %v", err)
-	}
-	t.Cleanup(func() { _ = os.Chmod(lockedDir, 0o755) })
-
-	observer := newObserver(Config{
-		IdleGap:     90 * time.Second,
-		MinInterval: 15 * time.Second,
-		Lookback:    24 * time.Hour,
-		ClaudeRoots: []string{filepath.Join(tmp, ".claude")},
-	})
-	data := observer.scanTranscripts(nil, time.Time{}, 90*time.Second, 15*time.Second)
-	found := false
-	for _, message := range data.Errors {
-		if strings.Contains(message, lockedDir) {
-			found = true
-		}
-	}
-	if !found {
-		t.Fatalf("expected scan errors mentioning %q, got %#v", lockedDir, data.Errors)
-	}
-}
-
-func TestPruneFileCacheDropsMissingPaths(t *testing.T) {
-	tmp := t.TempDir()
-	candidatePath := filepath.Join(tmp, "candidate.jsonl")
-	uncandidatedPath := filepath.Join(tmp, "still-on-disk.jsonl")
-	missingPath := filepath.Join(tmp, "deleted.jsonl")
-	for _, path := range []string{candidatePath, uncandidatedPath} {
-		if err := os.WriteFile(path, []byte("{}\n"), 0o644); err != nil {
-			t.Fatalf("write %s: %v", path, err)
-		}
-	}
-
-	observer := newObserver(Config{})
-	observer.fileCache[candidatePath] = fileTraceCache{}
-	observer.fileCache[uncandidatedPath] = fileTraceCache{}
-	observer.fileCache[missingPath] = fileTraceCache{}
-
-	observer.pruneFileCache([]transcriptCandidate{{File: snapshot.TranscriptFile{Tool: "claude", Path: candidatePath}}})
-
-	observer.mu.Lock()
-	defer observer.mu.Unlock()
-	if _, ok := observer.fileCache[candidatePath]; !ok {
-		t.Fatalf("candidate path must stay cached")
-	}
-	if _, ok := observer.fileCache[uncandidatedPath]; !ok {
-		t.Fatalf("non-candidate path still on disk must stay cached")
-	}
-	if _, ok := observer.fileCache[missingPath]; ok {
-		t.Fatalf("path deleted from disk must be pruned from the cache")
 	}
 }
 
@@ -686,7 +268,7 @@ func TestParseClaudeTraceKeepsSubagentIdentityWhenSidechainBorrowsParentSessionI
 		t.Fatalf("write subagent transcript: %v", err)
 	}
 
-	trace, err := parseClaudeTrace(path)
+	trace, err := newClaudeTranscriptParser().Parse(snapshot.TranscriptFile{Tool: "claude", Path: path})
 	if err != nil {
 		t.Fatalf("parse subagent transcript: %v", err)
 	}
@@ -719,7 +301,7 @@ func TestParseClaudeTraceStillAdoptsSessionIDOnMainTranscripts(t *testing.T) {
 		t.Fatalf("write main transcript: %v", err)
 	}
 
-	trace, err := parseClaudeTrace(path)
+	trace, err := newClaudeTranscriptParser().Parse(snapshot.TranscriptFile{Tool: "claude", Path: path})
 	if err != nil {
 		t.Fatalf("parse main transcript: %v", err)
 	}
@@ -804,5 +386,67 @@ func TestParseGrokTraceLeavesProjectUnassignedWhenPathIsNotEncodedCwd(t *testing
 	}
 	if trace.Project != "" {
 		t.Fatalf("expected unassigned project for an undecodable directory, got %q", trace.Project)
+	}
+}
+
+func parseGrokTrace(path string) (*snapshot.SessionTrace, error) {
+	return newGrokTranscriptParser().Parse(snapshot.TranscriptFile{Tool: "grok", Path: path})
+}
+
+// These fixtures fit in one tail window, so all three read modes must
+// preserve the same session identity, project, timestamps and token totals.
+func TestJSONLAdaptersAgreeAcrossReadModes(t *testing.T) {
+	rollout := []string{
+		`{"timestamp":"2026-06-28T12:00:00Z","payload":{"id":"sample","project":"example"}}`,
+		`{"timestamp":"2026-06-28T12:00:02Z","usage":{"output_tokens":7}}`,
+	}
+	cases := map[string][]string{
+		"codex": rollout,
+		"trae":  rollout,
+		"claude": {
+			`{"type":"user","timestamp":"2026-06-28T12:00:00Z","sessionId":"sample","project":"example"}`,
+			`{"type":"assistant","timestamp":"2026-06-28T12:00:02Z","usage":{"output_tokens":7}}`,
+		},
+		"grok": {
+			`{"timestamp":1788194984,"params":{"sessionId":"sample"}}`,
+			`{"timestamp":1788194986,"params":{"sessionId":"sample","update":{"usage":{"outputTokens":7}}}}`,
+		},
+	}
+	registry := defaultCodingAgentRegistry(Config{})
+	for tool, lines := range cases {
+		t.Run(tool, func(t *testing.T) {
+			parser, ok := registry.transcriptParser(tool)
+			file := snapshot.TranscriptFile{Tool: tool, Path: filepath.Join(t.TempDir(), "session.jsonl")}
+			if !ok || !parser.CanAppend(file) {
+				t.Fatalf("missing incremental parser for %s", tool)
+			}
+			prefix := lines[0] + "\n"
+			if err := os.WriteFile(file.Path, []byte(prefix), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			base, err := parser.Parse(file)
+			if err != nil || base == nil {
+				t.Fatalf("prefix: %+v, %v", base, err)
+			}
+			if err := os.WriteFile(file.Path, []byte(prefix+lines[1]+"\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			full, err := parser.Parse(file)
+			if err != nil || full == nil || full.Tool != tool || full.SessionID != "sample" ||
+				len(full.EventTimes) != 2 || full.TokenUsage.OutputTokens != 7 {
+				t.Fatalf("full: %+v, %v", full, err)
+			}
+			tail, err := parser.ParseTail(file)
+			if err != nil || !reflect.DeepEqual(tail, full) {
+				t.Fatalf("tail: %+v, %v, want %+v", tail, err, full)
+			}
+			updated, err := parser.ParseAppend(file, base, int64(len(prefix)))
+			if err != nil || !reflect.DeepEqual(updated, full) {
+				t.Fatalf("append: %+v, %v, want %+v", updated, err, full)
+			}
+			if len(base.EventTimes) != 1 || base.TokenUsage.OutputTokens != 0 {
+				t.Fatalf("append mutated its input: %+v", base)
+			}
+		})
 	}
 }

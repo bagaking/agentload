@@ -24,6 +24,7 @@ type Config struct {
 	GrokRoots          []string
 	GeminiRoots        []string
 	OpenCodeRoots      []string
+	CursorRoots        []string
 	HermesRoots        []string
 	OpenClawRoots      []string
 	PiRoots            []string
@@ -52,6 +53,7 @@ func defaultConfig() Config {
 		GrokRoots:          defaultGrokRoots(),
 		GeminiRoots:        defaultGeminiRoots(),
 		OpenCodeRoots:      defaultOpenCodeRoots(),
+		CursorRoots:        defaultCursorRoots(),
 		HermesRoots:        defaultHermesRoots(),
 		OpenClawRoots:      defaultOpenClawRoots(),
 		PiRoots:            defaultPiRoots(),
@@ -92,6 +94,7 @@ func (c Config) snapshotConfig() snapshot.SnapshotConfig {
 		GrokRoots:            append([]string(nil), c.GrokRoots...),
 		GeminiRoots:          append([]string(nil), c.GeminiRoots...),
 		OpenCodeRoots:        append([]string(nil), c.OpenCodeRoots...),
+		CursorRoots:          append([]string(nil), c.CursorRoots...),
 		HermesRoots:          append([]string(nil), c.HermesRoots...),
 		OpenClawRoots:        append([]string(nil), c.OpenClawRoots...),
 		PiRoots:              append([]string(nil), c.PiRoots...),
@@ -146,6 +149,10 @@ func defaultGeminiRoots() []string {
 
 func defaultOpenCodeRoots() []string {
 	return parseRoots(os.Getenv("AGENTLOAD_OPENCODE_DIRS"), defaultHomePath(filepath.Join(".local", "share", "opencode")))
+}
+
+func defaultCursorRoots() []string {
+	return parseRoots(os.Getenv("AGENTLOAD_CURSOR_DIRS"), defaultHomePath(".cursor"))
 }
 
 func defaultHermesRoots() []string {

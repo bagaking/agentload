@@ -2,6 +2,7 @@ package main
 
 import (
 	"os"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -95,6 +96,25 @@ func TestCapabilityMatrixReportsNilSlotsAsUnsupported(t *testing.T) {
 	}
 }
 
+// An adapter whose transcript does not time every record cannot claim
+// per-event timestamps for recent movement.
+func TestCapabilityMatrixMovementEvidenceMakesRecentMovementPartial(t *testing.T) {
+	movement := map[string]capabilitySignalFamily{}
+	for _, row := range defaultCodingAgentRegistry(defaultConfig()).capabilityMatrix() {
+		for _, family := range row.SignalFamilies {
+			if family.Key == "recent_movement" {
+				movement[row.Agent] = family
+			}
+		}
+	}
+	if cursor := movement["cursor"]; cursor.State != capabilityStatePartial || !slices.Contains(cursor.Evidence, "transcript file modification time") {
+		t.Fatalf("cursor recent movement must be partial on the evidence it has, got %+v", cursor)
+	}
+	if claude := movement["claude"]; claude.State != capabilityStateObserved || !slices.Equal(claude.Evidence, []string{"transcript event timestamps"}) {
+		t.Fatalf("per-event timestamps stay observed, got %+v", claude)
+	}
+}
+
 // TestCapabilityMatrixDeclaresEveryEvidenceRootTheParserReads is the guard for
 // the exact failure that motivated this: a second evidence root added to an
 // existing adapter, invisible to the published table. A root the walk admits
@@ -106,7 +126,7 @@ func TestCapabilityMatrixDeclaresEveryEvidenceRootTheParserReads(t *testing.T) {
 	for _, row := range rows {
 		byAgent[row.Agent] = row
 	}
-	for _, agent := range []string{"claude", "codex", "trae", "grok", "gemini", "opencode", "hermes", "openclaw", "pi"} {
+	for _, agent := range []string{"claude", "codex", "trae", "grok", "gemini", "opencode", "hermes", "openclaw", "pi", "cursor"} {
 		row, ok := byAgent[agent]
 		if !ok {
 			t.Fatalf("missing matrix row for %s", agent)

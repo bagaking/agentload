@@ -77,6 +77,7 @@ func hermeticGoldenObserver(t *testing.T) *Observer {
 		GrokRoots:     []string{filepath.Join(root, "grok")},
 		GeminiRoots:   []string{filepath.Join(root, "gemini")},
 		OpenCodeRoots: []string{filepath.Join(root, "opencode")},
+		CursorRoots:   []string{filepath.Join(root, "cursor")},
 		HermesRoots:   []string{filepath.Join(root, "hermes")},
 		OpenClawRoots: []string{filepath.Join(root, "openclaw")},
 		PiRoots:       []string{filepath.Join(root, "pi")},

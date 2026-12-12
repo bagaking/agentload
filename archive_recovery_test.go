@@ -169,7 +169,9 @@ func TestTrajectoryArchiveCoalescesHintsWhileIdleAndStillReplays(t *testing.T) {
 	}
 	app.notifyArchive()
 	deadline = time.Now().Add(archiveCatalogInterval + 2*time.Second)
-	for !found.Load() && time.Now().Before(deadline) {
+	// A backfill still in progress may replay the append before the coalesced
+	// rediscovery does; the rediscovery must still follow.
+	for !(found.Load() && catalogs.Load() >= 2) && time.Now().Before(deadline) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	if !found.Load() || catalogs.Load() < 2 {

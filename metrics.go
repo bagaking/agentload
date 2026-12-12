@@ -776,40 +776,37 @@ func timeDistributedThroughputSamples(filtered []runtimeTrendSample, maxPoints i
 func summarizeThroughputTrend(samples []runtimeTrendSample, now time.Time, allowCurrent bool) *snapshot.ThroughputTrendSummary {
 	rates := make([]float64, 0, len(samples))
 	sum := 0.0
-	maximum := 0.0
-	windowSeconds := 0
+	summary := &snapshot.ThroughputTrendSummary{}
 	for _, sample := range samples {
 		if !sample.Point.HasOutputTokensPerSecond {
 			continue
 		}
-		if windowSeconds == 0 {
-			windowSeconds = sample.Point.OutputTokenThroughputWindowSeconds
+		if summary.WindowSeconds == 0 {
+			summary.WindowSeconds = sample.Point.OutputTokenThroughputWindowSeconds
+		}
+		if sample.Point.OutputTokenThroughputCoverage == liveTokenRateCoveragePartial {
+			summary.Coverage = liveTokenRateCoveragePartial
 		}
 		rate := sample.Point.OutputTokensPerSecond
 		rates = append(rates, rate)
 		sum += rate
-		if len(rates) == 1 || rate > maximum {
-			maximum = rate
-		}
 	}
 	if len(rates) == 0 {
 		return nil
 	}
 	sort.Float64s(rates)
 	p95Index := (95*len(rates) + 99) / 100
-	summary := &snapshot.ThroughputTrendSummary{
-		Max:           maximum,
-		P95:           rates[p95Index-1],
-		Avg:           sum / float64(len(rates)),
-		WindowSeconds: windowSeconds,
-		SampleCount:   len(rates),
-	}
+	summary.Max = rates[len(rates)-1]
+	summary.P95 = rates[p95Index-1]
+	summary.Avg = sum / float64(len(rates))
+	summary.SampleCount = len(rates)
 	latest := samples[len(samples)-1]
 	currentAge := now.Sub(latest.At)
 	if allowCurrent && latest.Point.HasOutputTokensPerSecond && currentAge >= -liveTokenRateFutureSkew && currentAge <= throughputMinuteResolution+liveTokenRateFutureSkew {
 		current := latest.Point.OutputTokensPerSecond
 		summary.Current = &current
 		summary.CurrentAt = latest.At.Format(time.RFC3339)
+		summary.CurrentCoverage = latest.Point.OutputTokenThroughputCoverage
 	}
 	return summary
 }

@@ -58,7 +58,8 @@ const (
 // signalFamilies projects the four registered evidence slots into the seven
 // user-facing families. The mapping is deliberately conservative: a family is
 // supported only when the slot that produces it exists, partial when only one
-// half of a compound signal exists, and not_configured for opt-in telemetry.
+// half of a compound signal exists or when recent movement rests on coarser
+// evidence than per-event timestamps, and not_configured for opt-in telemetry.
 func signalFamilies(adapter codingAgentAdapter) []capabilitySignalFamily {
 	process := adapter.Capabilities.Process != nil
 	discovery := adapter.Capabilities.Discovery != nil
@@ -80,10 +81,14 @@ func signalFamilies(adapter codingAgentAdapter) []capabilitySignalFamily {
 			return capabilityStateUnavailable
 		}
 	}
+	movement := capabilitySignalFamily{Key: "recent_movement", State: state(transcript), Evidence: []string{"transcript event timestamps"}}
+	if transcript && len(adapter.MovementEvidence) > 0 {
+		movement.State, movement.Evidence = capabilityStatePartial, append([]string(nil), adapter.MovementEvidence...)
+	}
 	return []capabilitySignalFamily{
 		{Key: "presence_resources", State: state(process), Evidence: []string{"process identity"}},
 		{Key: "sessions_roles", State: compound(discovery, transcript), Evidence: []string{"evidence discovery", "transcript evidence"}},
-		{Key: "recent_movement", State: state(transcript), Evidence: []string{"transcript event timestamps"}},
+		movement,
 		{Key: "tokens_cost", State: state(usage), Evidence: []string{"output usage decoder"}},
 		{Key: "quota_windows", State: capabilityStateUnavailable, Evidence: []string{"no local quota ledger registered"}},
 		{Key: "workspace_context", State: compound(discovery, transcript), Evidence: []string{"transcript/project evidence"}},

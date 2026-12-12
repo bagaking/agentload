@@ -42,6 +42,7 @@ func trajectoryTestApp(t *testing.T) (*trayApp, *httptest.Server, string) {
 	cfg.GrokRoots = nil
 	cfg.GeminiRoots = nil
 	cfg.OpenCodeRoots = nil
+	cfg.CursorRoots = nil
 	cfg.HermesRoots = nil
 	cfg.OpenClawRoots = nil
 	cfg.PiRoots = nil

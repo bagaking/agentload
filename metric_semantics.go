@@ -361,7 +361,7 @@ type ProcessEvidenceMetricFacts struct {
 // stale_session_count, the sessions_without_recent_event signal, and the
 // session_hygiene insight each report it under its own name.
 func sessionNeedsReviewObservation(role string, observation liveSessionObservation) bool {
-	if normalizedRole(role) != "main" || observation.ActiveBurst {
+	if normalizedRole(role) != "main" || observation.ActiveBurst || observation.PartialMovement {
 		return false
 	}
 	return observation.Freshness == freshnessIdle
@@ -377,6 +377,9 @@ func attentionStateForSession(role string, observation liveSessionObservation) (
 	if sessionNeedsReviewObservation(role, observation) {
 		return attentionStateNeedsReview, "main session has measured evidence but no recent movement"
 	}
+	if observation.PartialMovement && observation.Freshness == freshnessIdle {
+		return attentionStateUnknown, "recent movement rests on partial evidence, so its absence does not show the session waiting"
+	}
 	// Stale lands in unknown by design (see docs/neutral-observation-principles.md:
 	// attention routing deliberately stops at the idle window). But it got there
 	// from a measured transcript age, so it must not borrow the reason belonging
@@ -389,8 +392,7 @@ func attentionStateForSession(role string, observation liveSessionObservation) (
 	return attentionStateUnknown, "no current attention state evidence"
 }
 
-func metricFactsForLiveSession(session snapshot.LiveSession, observation liveSessionObservation) SessionMetricFacts {
-	role := observeSessionRole(session)
+func metricFactsForLiveSession(session snapshot.LiveSession, observation liveSessionObservation, role sessionRoleObservation) SessionMetricFacts {
 	processIDs := make([]int, 0, len(session.Processes))
 	for pid := range session.Processes {
 		processIDs = append(processIDs, pid)
