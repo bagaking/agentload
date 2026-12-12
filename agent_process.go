@@ -575,21 +575,23 @@ var sessionIDPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-
 // datedRolloutSessionGlobs builds the globs for the vendors that file a
 // session as "<root>/<dir>/YYYY/MM/DD/rollout-<timestamp>-<id>.jsonl".
 //
-// A uuidv7 id carries its own creation time, which is the date directory the
-// file sits in (verified across 5275 local codex rollouts, zero mismatches), so
-// the walk narrows from every date directory to one. Measured on this machine:
-// 913ms across 2253 directories versus 20ms for the same 33 ids and the same
-// 12 hits. A non-v7 id keeps the wide glob rather than resolving to nothing.
+// UUIDv7 identifies an instant, but the writer uses its local calendar.
+// Check only dates possible at that instant, even after a time zone change.
 func datedRolloutSessionGlobs(roots []string, dir, sessionID string) []string {
-	day := ""
+	days := []string{filepath.Join("*", "*", "*")}
 	if created, ok := uuidV7Time(sessionID); ok {
-		day = filepath.Join(created.Format("2006"), created.Format("01"), created.Format("02"))
-	} else {
-		day = filepath.Join("*", "*", "*")
+		first := created.UTC().Add(-12 * time.Hour).Truncate(24 * time.Hour)
+		last := created.UTC().Add(14 * time.Hour)
+		days = nil
+		for day := first; !day.After(last); day = day.AddDate(0, 0, 1) {
+			days = append(days, day.Format("2006/01/02"))
+		}
 	}
-	patterns := make([]string, 0, len(roots))
+	patterns := make([]string, 0, len(roots)*len(days))
 	for _, root := range roots {
-		patterns = append(patterns, filepath.Join(root, dir, day, "rollout-*-"+sessionID+".jsonl"))
+		for _, day := range days {
+			patterns = append(patterns, filepath.Join(root, dir, day, "rollout-*-"+sessionID+".jsonl"))
+		}
 	}
 	return patterns
 }

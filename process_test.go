@@ -530,9 +530,8 @@ func TestRootsFromLiveProcessesResolvesTranscriptsFromArgvSessionID(t *testing.T
 	traeRoot := filepath.Join(root, ".trae")
 	claudeSessionID := "e3ba6143-3bbc-4c86-ac5b-cc19e7760af9"
 	grokSessionID := "01a09be4-f6b8-7fb3-8f96-47f950dd20df"
-	// Both ids are uuidv7; the timestamp each encodes is the date directory the
-	// vendor files it under, and that is what narrows the glob to one directory.
-	// codexSessionID stamps 2026-09-09, traeSessionID 2026-09-16.
+	// These UUIDv7 rollouts were written in UTC+8. The Trae instant falls
+	// on September 15 in UTC, but its file is under September 16.
 	codexSessionID := "01a0865f-39d5-7b10-a073-c3df6bff44af"
 	traeSessionID := "01a0a5e3-edee-7c61-9097-c47e54f00ed7"
 	claudeSession := filepath.Join(claudeRoot, "projects", "-Users-alice-proj", claudeSessionID+".jsonl")
@@ -593,5 +592,17 @@ func TestTranscriptForSessionIDDoesNotInventPaths(t *testing.T) {
 				t.Fatalf("expected %s to resolve nothing without a transcript, got %#v", tool, file)
 			}
 		}
+	}
+}
+
+func TestDatedRolloutSessionGlobsCoverWriterTimeZones(t *testing.T) {
+	const id = "01a0a5e3-edee-7c61-9097-c47e54f00ed7" // 2026-09-15 16:26 UTC
+	got := datedRolloutSessionGlobs([]string{"root"}, "sessions", id)
+	want := []string{
+		filepath.Join("root", "sessions", "2026/09/15", "rollout-*-"+id+".jsonl"),
+		filepath.Join("root", "sessions", "2026/09/16", "rollout-*-"+id+".jsonl"),
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("dated session paths = %v, want %v", got, want)
 	}
 }
