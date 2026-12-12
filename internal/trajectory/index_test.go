@@ -30,8 +30,8 @@ func TestTrajectoryIndexOpeningPreparedStoreDoesNotRewriteIt(t *testing.T) {
 	if err := reopened.openIndex(); err != nil {
 		t.Fatal(err)
 	}
-	if !reopened.checkpointsReady {
-		t.Fatal("lost prepared checkpoint layout")
+	if checkpoints, err := reopened.store.checkpoints(context.Background()); err != nil || len(checkpoints) != 1 {
+		t.Fatal("lost prepared checkpoint layout", err)
 	}
 	if err := reopened.Close(); err != nil {
 		t.Fatal(err)

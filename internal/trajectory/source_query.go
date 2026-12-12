@@ -3,14 +3,11 @@ package trajectory
 import (
 	"agentload/internal/snapshot"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"sort"
-	"strconv"
-	"strings"
 	"sync"
 )
 
@@ -170,9 +167,9 @@ func (f *sourceStore) walkSourceCandidateRanges(ctx context.Context, st *sourceS
 	}
 }
 
-// query consumes exact regenerated canonical events. The bounded filter only
+// queryPrepared consumes exact regenerated canonical events. The bounded filter only
 // chooses ranges to read; it cannot supply hits, totals or entity conjunctions.
-func (f *sourceStore) query(ctx context.Context, q snapshot.TrajectorySelector, states []*sourceState, cov snapshot.TrajectoryCoverage) (snapshot.TrajectoryQueryResult, error) {
+func (f *sourceStore) queryPrepared(ctx context.Context, q snapshot.TrajectorySelector, states []*sourceState, cov snapshot.TrajectoryCoverage, readiness map[string]sourceReadiness) (snapshot.TrajectoryQueryResult, error) {
 	out := snapshot.TrajectoryQueryResult{Sessions: []snapshot.TrajectorySession{}, Events: []snapshot.TrajectoryEvent{}, Coverage: cov, Revision: sourceRevision(states)}
 	if err := ValidateSelector(&q); err != nil {
 		return out, err
@@ -183,28 +180,14 @@ func (f *sourceStore) query(ctx context.Context, q snapshot.TrajectorySelector, 
 	if q.Collection == "sessions" && q.Limit > 20 {
 		q.Limit = 20
 	}
-	readiness, err := f.readiness(ctx)
+	revision, err := sourceStoreRevision(ctx, f)
 	if err != nil {
 		return out, err
 	}
-	var revision uint64
-	if err = f.db.QueryRowContext(ctx, "SELECT CAST(value AS INTEGER) FROM meta WHERE key='revision'").Scan(&revision); err != nil {
+	searchRevision := digest([]byte(fmt.Sprintf("%s:source%d:%d", out.Revision, sourceStoreVersion, revision)))
+	start, prefix, err := queryPageStart(q, "search", searchRevision)
+	if err != nil {
 		return out, err
-	}
-	selector := q
-	selector.Cursor, selector.Limit = "", 0
-	encoded, _ := json.Marshal(selector)
-	prefix := "search." + digest([]byte(fmt.Sprintf("%s:source%d:%d", out.Revision, sourceStoreVersion, revision))) + "." + digest(encoded)
-	start := 0
-	if q.Cursor != "" {
-		parts := strings.Split(q.Cursor, ":")
-		if len(parts) != 2 || parts[0] != prefix {
-			return out, ErrStale
-		}
-		start, err = strconv.Atoi(parts[1])
-		if err != nil || start < 0 {
-			return out, ErrInvalid
-		}
 	}
 	ordered := append([]*sourceState(nil), states...)
 	sort.Slice(ordered, func(i, j int) bool {
@@ -214,29 +197,6 @@ func (f *sourceStore) query(ctx context.Context, q snapshot.TrajectorySelector, 
 		}
 		return ordered[i].ID < ordered[j].ID
 	})
-	if out.Coverage.Index != nil {
-		copy := *out.Coverage.Index
-		copy.SearchableEvents, copy.SearchableSources = 0, 0
-		out.Coverage.Index = &copy
-	}
-	for _, st := range states {
-		p := readiness[st.ID]
-		if st.Generation == "" || p.generation != st.Generation || !p.complete || p.count < 0 || p.count > st.checkpoint.EventCount {
-			gap(&out.Coverage, "search_index_pending")
-			gap(&out.Coverage, "index_pending")
-			continue
-		}
-		if out.Coverage.Index != nil {
-			out.Coverage.Index.SearchableEvents += p.count
-			if p.count == st.checkpoint.EventCount && st.checkpoint.Offset == st.Info.Size() {
-				out.Coverage.Index.SearchableSources++
-			}
-		}
-		if p.count < st.checkpoint.EventCount {
-			gap(&out.Coverage, "search_index_pending")
-			gap(&out.Coverage, "index_pending")
-		}
-	}
 	matched := 0
 	var pageSources []*sourceState
 	pageSessions := []snapshot.TrajectorySession{}

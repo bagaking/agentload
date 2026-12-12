@@ -77,19 +77,6 @@ func (f *sourceStore) prune(ctx context.Context, allowed map[string]bool, checkp
 	})
 }
 
-func (s *Service) openSearch() error { return s.openSearchContext(context.Background()) }
-func (s *Service) openSearchContext(ctx context.Context) error {
-	if err := s.openIndexContext(ctx); err != nil {
-		return err
-	}
-	if s.search == nil {
-		s.search = &searchIndex{db: s.store.db, path: s.store.path}
-	}
-	return s.store.db.QueryRowContext(ctx, "SELECT CAST(value AS INTEGER) FROM meta WHERE key='revision'").Scan(&s.search.revision)
-}
-func (s *Service) closeSearch() error { s.search = nil; return nil }
-func (s *Service) resetSearch() error { return s.closeSearch() }
-
 func (f *sourceStore) advanceReadiness(ctx context.Context, st *sourceState, p sourceReadiness) (sourceReadiness, error) {
 	if !p.complete || p.generation != st.Generation {
 		return p, errStorageMigration
@@ -132,112 +119,85 @@ func (f *sourceStore) advanceReadiness(ctx context.Context, st *sourceState, p s
 	return p, err
 }
 
-func (s *Service) syncSearch(ctx context.Context, states []*sourceState, cov *snapshot.TrajectoryCoverage) error {
-	return s.syncSearchScope(ctx, states, cov, true, 1)
-}
-func (s *Service) syncSearchScope(ctx context.Context, states []*sourceState, cov *snapshot.TrajectoryCoverage, fullScope bool, maxBatches int) error {
-	if err := s.openSearchContext(ctx); err != nil {
-		return err
-	}
-	ready := map[string]sourceReadiness{}
-	if fullScope {
-		var err error
-		ready, err = s.store.readiness(ctx)
-		if err != nil {
-			return err
-		}
-	} else {
-		for _, st := range states {
-			scoped, err := s.store.readinessScope(ctx, st.ID)
-			if err != nil {
-				return err
-			}
-			for id, p := range scoped {
-				ready[id] = p
-			}
-		}
+// The operation lock pins the store from preparation through the last reader.
+// Keep the committed frontiers local to this call: both coverage and matching
+// must use the same source generations. Background recovery scopes its read
+// to one source, while a foreground search reads the catalog once.
+func (s *Service) prepareSearch(ctx context.Context, states []*sourceState, scope string, cov *snapshot.TrajectoryCoverage) (map[string]sourceReadiness, error) {
+	ready, err := s.store.readinessScope(ctx, scope)
+	if err != nil {
+		return nil, err
 	}
 	ordered := append([]*sourceState(nil), states...)
 	sort.Slice(ordered, func(i, j int) bool { return ordered[i].ID < ordered[j].ID })
 	start := sort.Search(len(ordered), func(i int) bool { return ordered[i].ID > s.searchAfter })
-	if maxBatches <= 0 {
-		maxBatches = 1
-	}
-	budget, cancel := context.WithTimeout(ctx, 25*time.Millisecond)
-	defer cancel()
-	batches := 0
-	var err error
+	// At most one bounded unit per call. The soft deadline only controls
+	// starting work. Finish an in-flight range with the caller's cancellation.
+	deadline := time.Now().Add(25 * time.Millisecond)
 	for n := range ordered {
-		st := ordered[(start+n)%len(ordered)]
-		p := ready[st.ID]
-		if batches >= maxBatches || budget.Err() != nil {
+		if !time.Now().Before(deadline) {
 			break
 		}
+		st := ordered[(start+n)%len(ordered)]
+		p := ready[st.ID]
 		if p.generation != st.Generation || !p.complete {
 			continue
 		}
-		if p.count < st.checkpoint.EventCount {
+		s.searchAfter = st.ID
+		switch {
+		case p.count < st.checkpoint.EventCount:
 			p, err = s.store.advanceReadiness(ctx, st, p)
-			if errors.Is(err, errQuerySourceChanged) {
-				gap(cov, "source_changed_during_query:"+st.ID)
-				batches++
-				s.searchAfter = st.ID
-				continue
-			}
-			if err != nil && !(errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil) {
-				return err
-			}
-			if err == nil {
-				ready[st.ID] = p
-			}
-			batches++
-		} else if p.verifiedSize != st.Info.Size() || p.verifiedMtime != st.Info.ModTime().UnixNano() {
+		case !p.audited(st):
 			var pending bool
-			// Like readinessFacts, finish one bounded physical range with the
-			// caller's cancellation. The soft budget prevents starting another
-			// range; it must not repeatedly discard the same completed unit.
 			pending, err = s.store.auditSource(ctx, st)
-			if errors.Is(err, errQuerySourceChanged) {
-				gap(cov, "source_changed_during_query:"+st.ID)
-				batches++
-				s.searchAfter = st.ID
-				continue
-			}
-			if err != nil && !(errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil) {
-				return err
-			}
 			if !pending && err == nil {
 				p.verifiedSize, p.verifiedMtime = st.Info.Size(), st.Info.ModTime().UnixNano()
-				ready[st.ID] = p
 			}
-			batches++
+		default:
+			continue
 		}
-		s.searchAfter = st.ID
+		switch {
+		case err == nil:
+			ready[st.ID] = p
+		case errors.Is(err, errQuerySourceChanged):
+			gap(cov, "source_changed_during_query:"+st.ID)
+		case !errors.Is(err, context.DeadlineExceeded) || ctx.Err() != nil:
+			return nil, err
+		}
+		break
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	searchCoverage(states, ready, cov)
+	return ready, nil
+}
+
+func (p sourceReadiness) audited(st *sourceState) bool {
+	return p.verifiedSize == st.Info.Size() && p.verifiedMtime == st.Info.ModTime().UnixNano()
+}
+
+func searchCoverage(states []*sourceState, ready map[string]sourceReadiness, cov *snapshot.TrajectoryCoverage) {
 	if cov.Index != nil {
-		cov.Index.SearchableEvents, cov.Index.SearchableSources = 0, 0
+		progress := *cov.Index
+		progress.SearchableEvents, progress.SearchableSources = 0, 0
+		cov.Index = &progress
 	}
 	for _, st := range states {
 		p := ready[st.ID]
-		if p.generation == st.Generation && p.complete && (p.verifiedSize != st.Info.Size() || p.verifiedMtime != st.Info.ModTime().UnixNano()) {
+		valid := st.Generation != "" && p.generation == st.Generation && p.complete && p.count >= 0 && p.count <= st.checkpoint.EventCount
+		if valid && !p.audited(st) {
 			gap(cov, "source_audit_pending")
 		}
-		if p.generation != st.Generation || !p.complete || p.count < st.checkpoint.EventCount {
+		if !valid || p.count < st.checkpoint.EventCount {
 			gap(cov, "search_index_pending")
 			gap(cov, "index_pending")
 		}
-		if cov.Index != nil && p.generation == st.Generation && p.complete {
+		if valid && cov.Index != nil {
 			cov.Index.SearchableEvents += p.count
 			if p.count == st.checkpoint.EventCount && st.checkpoint.Offset == st.Info.Size() {
 				cov.Index.SearchableSources++
 			}
 		}
 	}
-	return s.store.db.QueryRowContext(ctx, "SELECT CAST(value AS INTEGER) FROM meta WHERE key='revision'").Scan(&s.search.revision)
-}
-
-func (s *Service) querySearch(ctx context.Context, q snapshot.TrajectorySelector, states []*sourceState, cov snapshot.TrajectoryCoverage) (snapshot.TrajectoryQueryResult, error) {
-	out, err := s.store.query(ctx, q, states, cov)
-	out.WatchCursor = s.watchCursorLocked(q)
-	return out, err
 }

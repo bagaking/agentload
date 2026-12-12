@@ -10,7 +10,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
-	"strconv"
 	"strings"
 
 	fastjson "github.com/goccy/go-json"
@@ -545,21 +544,6 @@ func entityQueryRevision(states []*sourceState, q snapshot.TrajectorySelector) s
 	return digest([]byte(sourceRevision(states) + "\x00" + string(encoded)))
 }
 
-func entityCursorStart(cursor, revision string) (int, error) {
-	if cursor == "" {
-		return 0, nil
-	}
-	parts := strings.Split(cursor, ":")
-	if len(parts) != 2 || parts[0] != revision {
-		return 0, ErrStale
-	}
-	start, err := strconv.Atoi(parts[1])
-	if err != nil || start < 0 || start > maxEntityProjection {
-		return 0, ErrInvalid
-	}
-	return start, nil
-}
-
 func (s *Service) QueryEntities(ctx context.Context, q snapshot.TrajectorySelector) (snapshot.TrajectoryQueryResult, error) {
 	if err := s.lockOperation(ctx); err != nil {
 		return snapshot.TrajectoryQueryResult{}, err
@@ -587,7 +571,7 @@ func (s *Service) QueryEntities(ctx context.Context, q snapshot.TrajectorySelect
 	}
 	out.Coverage = cov
 	out.Revision = entityQueryRevision(states, q)
-	start, err := entityCursorStart(q.Cursor, out.Revision)
+	start, err := cursorOffset(q.Cursor, out.Revision, maxEntityProjection)
 	if err != nil {
 		return out, err
 	}

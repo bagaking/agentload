@@ -3,10 +3,8 @@ package trajectory
 import (
 	"agentload/internal/snapshot"
 	"context"
-	"encoding/json"
 	"path/filepath"
 	"sort"
-	"strconv"
 	"strings"
 )
 
@@ -75,21 +73,9 @@ func cachedSession(st *sourceState) snapshot.TrajectorySession {
 // Only the selected page's bounded source references are materialized.
 func (s *Service) querySessionCatalog(ctx context.Context, q snapshot.TrajectorySelector, states []*sourceState, cov snapshot.TrajectoryCoverage) (snapshot.TrajectoryQueryResult, error) {
 	out := snapshot.TrajectoryQueryResult{Sessions: []snapshot.TrajectorySession{}, Events: []snapshot.TrajectoryEvent{}, Coverage: cov, Revision: sourceRevision(states), WatchCursor: s.watchCursorLocked(q)}
-	pagination := q
-	pagination.Cursor, pagination.Limit = "", 0
-	selector, _ := json.Marshal(pagination)
-	prefix := "query." + out.Revision + "." + digest(selector)
-	start := 0
-	if q.Cursor != "" {
-		parts := strings.Split(q.Cursor, ":")
-		if len(parts) != 2 || parts[0] != prefix {
-			return out, ErrStale
-		}
-		n, err := strconv.Atoi(parts[1])
-		if err != nil || n < 0 {
-			return out, ErrInvalid
-		}
-		start = n
+	start, prefix, err := queryPageStart(q, "query", out.Revision)
+	if err != nil {
+		return out, err
 	}
 	matched := 0
 	for _, st := range states {

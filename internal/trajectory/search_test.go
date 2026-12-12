@@ -288,7 +288,7 @@ func TestTrajectorySearchSelectorsMatchCanonicalPredicates(t *testing.T) {
 		t.Fatal("unsupported selector accepted")
 	}
 	s.opMu.Lock()
-	_, err = s.querySearch(context.Background(), snapshot.TrajectorySelector{Text: "needle", ContextID: "ctx-native"}, states, coverage("fixture"))
+	_, err = s.store.query(context.Background(), snapshot.TrajectorySelector{Text: "needle", ContextID: "ctx-native"}, states, coverage("fixture"))
 	s.opMu.Unlock()
 	if !errors.Is(err, ErrInvalid) {
 		t.Fatal("native context silently ignored")
@@ -317,9 +317,12 @@ func TestTrajectorySearchIncrementalGenerationWithdrawalAndRestart(t *testing.T)
 		t.Fatal(first)
 	}
 	oldID := first.Sessions[0].MatchedIDs[0]
-	oldRevision := s.search.revision
+	oldRevision, err := sourceStoreRevision(context.Background(), s.store)
+	if err != nil {
+		t.Fatal(err)
+	}
 	_ = searchTestPreparedQuery(t, s, snapshot.TrajectorySelector{Count: true, Text: "needle"})
-	if s.search.revision != oldRevision {
+	if revision, err := sourceStoreRevision(context.Background(), s.store); err != nil || revision != oldRevision {
 		t.Fatal("unchanged sources rewrote derived index")
 	}
 	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0600)
@@ -331,7 +334,7 @@ func TestTrajectorySearchIncrementalGenerationWithdrawalAndRestart(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	appended := searchTestQuery(t, s, snapshot.TrajectorySelector{Count: true, Text: "needle"})
+	appended := searchTestPreparedQuery(t, s, snapshot.TrajectorySelector{Count: true, Text: "needle"})
 	if exactMatchCount(appended.Sessions[0].MatchedCount) != 2 || appended.Sessions[0].MatchedIDs[0] != oldID {
 		t.Fatal("append duplicated events or changed generation", appended)
 	}
@@ -340,7 +343,7 @@ func TestTrajectorySearchIncrementalGenerationWithdrawalAndRestart(t *testing.T)
 	}
 	s = NewPersistent(provider, index)
 	t.Cleanup(func() { _ = s.Close() })
-	restarted := searchTestQuery(t, s, snapshot.TrajectorySelector{Count: true, Text: "needle"})
+	restarted := searchTestPreparedQuery(t, s, snapshot.TrajectorySelector{Count: true, Text: "needle"})
 	if exactMatchCount(restarted.Sessions[0].MatchedCount) != 2 || restarted.Sessions[0].MatchedIDs[0] != oldID {
 		t.Fatal("restart duplicated or lost index", restarted)
 	}
@@ -351,15 +354,15 @@ func TestTrajectorySearchIncrementalGenerationWithdrawalAndRestart(t *testing.T)
 	if err = os.Rename(replacement, path); err != nil {
 		t.Fatal(err)
 	}
-	stale := searchTestQuery(t, s, snapshot.TrajectorySelector{Count: true, Text: "needle"})
+	stale := searchTestPreparedQuery(t, s, snapshot.TrajectorySelector{Count: true, Text: "needle"})
 	if len(stale.Sessions) != 0 {
 		t.Fatal("old generation remained searchable", stale)
 	}
 	var count int
-	if err = s.search.db.QueryRow("SELECT COUNT(*) FROM sources WHERE id=? AND generation=? AND active=1 AND missing=0", strings.Split(oldID, ".")[1], strings.Split(oldID, ".")[2]).Scan(&count); err != nil || count != 0 {
+	if err = s.store.db.QueryRow("SELECT COUNT(*) FROM sources WHERE id=? AND generation=? AND active=1 AND missing=0", strings.Split(oldID, ".")[1], strings.Split(oldID, ".")[2]).Scan(&count); err != nil || count != 0 {
 		t.Fatal("old generation remained queryable", count, err)
 	}
-	latest := searchTestQuery(t, s, snapshot.TrajectorySelector{Count: true, Text: "replacement"})
+	latest := searchTestPreparedQuery(t, s, snapshot.TrajectorySelector{Count: true, Text: "replacement"})
 	if len(latest.Sessions) != 1 || latest.Sessions[0].ID == first.Sessions[0].ID {
 		t.Fatal("replacement reused session generation", latest)
 	}
@@ -368,7 +371,7 @@ func TestTrajectorySearchIncrementalGenerationWithdrawalAndRestart(t *testing.T)
 	if len(revoked.Sessions) != 0 {
 		t.Fatal("withdrawn source remained searchable")
 	}
-	if err = s.search.db.QueryRow("SELECT COUNT(*) FROM sources WHERE active=1 AND missing=0").Scan(&count); err != nil || count != 0 {
+	if err = s.store.db.QueryRow("SELECT COUNT(*) FROM sources WHERE active=1 AND missing=0").Scan(&count); err != nil || count != 0 {
 		t.Fatal("withdrawn content remained queryable", count, err)
 	}
 }
@@ -492,8 +495,8 @@ func TestTrajectorySearchExactCountsBoundedReferencesAndPagination(t *testing.T)
 		}
 		seen[e.ID] = true
 	}
-	fpath := s.search.path
-	for _, path := range []string{s.path, fpath, filepath.Dir(fpath)} {
+	fpath := s.store.path
+	for _, path := range []string{fpath, filepath.Dir(fpath)} {
 		info, err := os.Stat(path)
 		if err != nil {
 			t.Fatal(err)
@@ -534,9 +537,6 @@ func TestTrajectorySearchPendingCommittedPrefixAndAtomicResume(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = s.openSearch(); err != nil {
-		t.Fatal(err)
-	}
 
 	if _, err = s.store.db.Exec("UPDATE sources SET search_count=0,search_offset=-1,search_block=-1 WHERE active=1"); err != nil {
 		t.Fatal(err)
@@ -570,28 +570,28 @@ func TestTrajectorySearchPendingCommittedPrefixAndAtomicResume(t *testing.T) {
 	gap(&cov, "search_index_pending")
 	gap(&cov, "index_pending")
 	cov.Omitted = st.checkpoint.EventCount - preparedCount
-	partial, err := s.querySearch(context.Background(), snapshot.TrajectorySelector{Count: true, Text: "needle"}, []*sourceState{st}, cov)
+	partial, err := s.store.query(context.Background(), snapshot.TrajectorySelector{Count: true, Text: "needle"}, []*sourceState{st}, cov)
 	if err != nil || len(partial.Sessions) != 1 || exactMatchCount(partial.Sessions[0].MatchedCount) != preparedCount || partial.Coverage.Complete {
 		t.Fatal("pending falsely reported complete", partial, err)
 	}
-	partialEvents, err := s.querySearch(context.Background(), snapshot.TrajectorySelector{Collection: "events", Text: "needle", Limit: 50}, []*sourceState{st}, cov)
+	partialEvents, err := s.store.query(context.Background(), snapshot.TrajectorySelector{Collection: "events", Text: "needle", Limit: 50}, []*sourceState{st}, cov)
 	if err != nil || partialEvents.Next == "" {
 		t.Fatal("pending hits have no bounded continuation", partialEvents, err)
 	}
 	for n := 0; n < 20; n++ {
 		cov = coverage("fixture")
-		if err = s.syncSearch(context.Background(), []*sourceState{st}, &cov); err != nil {
+		if _, err = s.prepareSearch(context.Background(), []*sourceState{st}, "", &cov); err != nil {
 			t.Fatal(err)
 		}
 		if cov.Complete {
 			break
 		}
 	}
-	full, err := s.querySearch(context.Background(), snapshot.TrajectorySelector{Count: true, Text: "needle"}, []*sourceState{st}, cov)
+	full, err := s.store.query(context.Background(), snapshot.TrajectorySelector{Count: true, Text: "needle"}, []*sourceState{st}, cov)
 	if err != nil || exactMatchCount(full.Sessions[0].MatchedCount) != searchBatchEvents+19 || !full.Coverage.Complete {
 		t.Fatal("backfill missed or duplicated events", full, err)
 	}
-	if _, err = s.querySearch(context.Background(), snapshot.TrajectorySelector{Collection: "events", Text: "needle", Cursor: partialEvents.Next}, []*sourceState{st}, cov); !errors.Is(err, ErrStale) {
+	if _, err = s.store.query(context.Background(), snapshot.TrajectorySelector{Collection: "events", Text: "needle", Cursor: partialEvents.Next}, []*sourceState{st}, cov); !errors.Is(err, ErrStale) {
 		t.Fatal("pending cursor survived revision change", err)
 	}
 	// A cancelled batch transaction cannot advance the durable source cursor.
@@ -631,7 +631,7 @@ func TestTrajectorySearchDoesNotReadCanonicalNonmatches(t *testing.T) {
 		s.opMu.Unlock()
 		t.Fatal(err)
 	}
-	got, err := s.querySearch(context.Background(), snapshot.TrajectorySelector{Text: "needle"}, states, coverage("fixture"))
+	got, err := s.store.query(context.Background(), snapshot.TrajectorySelector{Text: "needle"}, states, coverage("fixture"))
 	s.opMu.Unlock()
 	if err != nil || len(got.Sessions) != 1 {
 		t.Fatal("searched canonical nonmatches", got, err)
@@ -693,7 +693,7 @@ func TestTrajectorySearchRejectsUnsynchronizedAuthorizationSnapshot(t *testing.T
 	defer s.opMu.Unlock()
 	// A failed source reconciliation cannot let the prior sidecar authorization
 	// set participate in the next query, including its count and continuation.
-	got, err := s.querySearch(context.Background(), snapshot.TrajectorySelector{Text: "needle", Count: true}, nil, coverage("withdrawn"))
+	got, err := s.store.query(context.Background(), snapshot.TrajectorySelector{Text: "needle", Count: true}, nil, coverage("withdrawn"))
 	if err != nil || len(got.Sessions) != 0 || len(got.Events) != 0 || got.Next != "" || got.MatchedTotal == nil || *got.MatchedTotal != 0 {
 		t.Fatal("old authorization leaked through sidecar", got, err)
 	}

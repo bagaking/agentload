@@ -73,10 +73,7 @@ func TestTrajectoryQueryNativeMetadataBudget(t *testing.T) {
 func TestTrajectoryIndexOversizedCallIDDoesNotHideLaterEvidence(t *testing.T) {
 	huge, _ := json.Marshal(map[string]any{"type": "response_item", "payload": map[string]any{"type": "function_call", "call_id": strings.Repeat("c", 40000), "name": "exec_command", "arguments": "{}"}})
 	s, _, _, _, _ := indexFixture(t, string(huge)+"\n"+`{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"later evidence"}]}}`+"\n")
-	r, err := s.Query(context.Background(), snapshot.TrajectorySelector{Collection: "events"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	r := searchTestPreparedQuery(t, s, snapshot.TrajectorySelector{Collection: "events"})
 	if len(r.Events) != 2 || r.Coverage.Complete {
 		t.Fatalf("source aborted or fabricated complete: %+v", r.Coverage)
 	}

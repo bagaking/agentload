@@ -526,19 +526,9 @@ func (s *Service) QueryAttention(ctx context.Context, q snapshot.TrajectorySelec
 		return snapshot.TrajectoryAttentionQueryResult{}, err
 	}
 	out.Coverage, out.Revision = cov, sourceRevision(states)
-	pagination := q
-	pagination.Cursor, pagination.Limit = "", 0
-	selector, _ := json.Marshal(pagination)
-	prefix := "attention." + out.Revision + "." + digest(selector)
-	start := 0
-	if q.Cursor != "" {
-		parts := strings.Split(q.Cursor, ":")
-		if len(parts) != 2 || parts[0] != prefix {
-			return out, ErrStale
-		}
-		if start, err = strconv.Atoi(parts[1]); err != nil || start < 0 {
-			return out, ErrInvalid
-		}
+	start, prefix, err := queryPageStart(q, "attention", out.Revision)
+	if err != nil {
+		return out, err
 	}
 	matched := 0
 	for _, st := range states {

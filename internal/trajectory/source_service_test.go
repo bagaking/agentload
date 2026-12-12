@@ -299,7 +299,7 @@ func TestTrajectorySourceMigrationSQLiteResumesAndPreservesCompleteExceptions(t 
 	if err != nil || p[st.ID].count != 2 || p[st.ID].offset != facts[1].offset || p[st.ID].block != facts[1].block {
 		t.Fatal("search prefix silently advanced", err)
 	}
-	q, err := s.querySearch(context.Background(), snapshot.TrajectorySelector{Text: "canonical-only", Count: true}, []*sourceState{st}, coverage("migration fixture"))
+	q, err := s.store.query(context.Background(), snapshot.TrajectorySelector{Text: "canonical-only", Count: true}, []*sourceState{st}, coverage("migration fixture"))
 	if err != nil || len(q.Sessions) != 1 || q.Sessions[0].MatchedIDs[0] != facts[0].event.ID {
 		t.Fatal("exception is not searchable", q, err)
 	}

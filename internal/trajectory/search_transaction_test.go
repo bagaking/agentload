@@ -15,7 +15,7 @@ func TestTrajectorySearchCommitBusyRecovery(t *testing.T) {
 	s, path := fixture(t, request("old needle"))
 	before := searchTestPreparedQuery(t, s, snapshot.TrajectorySelector{Text: "needle"})
 	oldID := before.Sessions[0].MatchedIDs[0]
-	reader, err := sql.Open("sqlite", s.search.path)
+	reader, err := sql.Open("sqlite", s.store.path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -45,7 +45,7 @@ func TestTrajectorySearchCommitBusyRecovery(t *testing.T) {
 	if len(after.Sessions) != 1 || exactMatchCount(after.Sessions[0].MatchedCount) != 2 || after.Sessions[0].MatchedIDs[0] != oldID {
 		t.Fatal("failed commit poisoned connection, lost identity or duplicated evidence", after)
 	}
-	if err = s.search.db.QueryRow("SELECT search_count FROM sources WHERE active=1 AND missing=0").Scan(&count); err != nil || count != 2 {
+	if err = s.store.db.QueryRow("SELECT search_count FROM sources WHERE active=1 AND missing=0").Scan(&count); err != nil || count != 2 {
 		t.Fatal("recovery acknowledged uncommitted or duplicated rows", count, err)
 	}
 }

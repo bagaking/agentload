@@ -78,7 +78,7 @@ func TestTrajectoryReadinessFinishesOneRangeAndSkipsExhaustedRanges(t *testing.T
 	d.calls, d.delay = 0, true
 	for i, fact := range facts {
 		cov := coverage("bounded range preparation")
-		if err := s.syncSearchScope(context.Background(), []*sourceState{st}, &cov, false, 1); err != nil {
+		if _, err := s.prepareSearch(context.Background(), []*sourceState{st}, st.ID, &cov); err != nil {
 			t.Fatal("soft quantum discarded its first complete unit", err)
 		}
 		ready, err := s.store.readiness(context.Background())
@@ -179,5 +179,17 @@ func TestTrajectoryReadinessPublicCancellationDoesNotPublish(t *testing.T) {
 	durable, err := s.store.readiness(context.Background())
 	if err != nil || durable[st.ID].count != len(facts) {
 		t.Fatal("cancelled caller discarded an already verified frontier", durable, err)
+	}
+}
+
+func TestTrajectorySearchPublishesCommittedFrontierOnSamePage(t *testing.T) {
+	s, st, _, facts := readinessFixture(t)
+	page := searchTestQuery(t, s, snapshot.TrajectorySelector{Collection: "events", Count: true})
+	if page.Coverage.Index == nil || page.Coverage.Index.SearchableEvents != len(facts) || page.Coverage.Index.SearchableSources != 1 {
+		t.Fatal("coverage did not reflect this call's committed progress", page.Coverage)
+	}
+	durable, err := s.store.readinessScope(context.Background(), st.ID)
+	if err != nil || durable[st.ID].count != len(facts) || page.MatchedTotal == nil || *page.MatchedTotal != len(facts) || len(page.Events) != len(facts) {
+		t.Fatal("page, count and committed progress diverged", durable, page.MatchedTotal, len(page.Events), err)
 	}
 }

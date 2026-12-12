@@ -49,18 +49,18 @@ func TestTrajectorySearchWorkerFailureDiscardsTemporaryMatches(t *testing.T) {
 	searchTestPreparedQuery(t, s, snapshot.TrajectorySelector{Text: "research"})
 	var row int64
 	var body []byte
-	if err := s.search.db.QueryRow("SELECT rowid,body FROM ranges ORDER BY rowid LIMIT 1").Scan(&row, &body); err != nil {
+	if err := s.store.db.QueryRow("SELECT rowid,body FROM ranges ORDER BY rowid LIMIT 1").Scan(&row, &body); err != nil {
 		t.Fatal(err)
 	}
 	body[len(body)-1] ^= 1
-	if _, err := s.search.db.Exec("UPDATE ranges SET body=? WHERE rowid=?", body, row); err != nil {
+	if _, err := s.store.db.Exec("UPDATE ranges SET body=? WHERE rowid=?", body, row); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.Query(context.Background(), snapshot.TrajectorySelector{Text: "research"}); err == nil {
 		t.Fatal("damaged search body produced a count")
 	}
 	var remains bool
-	if err := s.search.db.QueryRow("SELECT EXISTS(SELECT 1 FROM sqlite_temp_master WHERE name='trajectory_text_matches')").Scan(&remains); err != nil || remains {
+	if err := s.store.db.QueryRow("SELECT EXISTS(SELECT 1 FROM sqlite_temp_master WHERE name='trajectory_text_matches')").Scan(&remains); err != nil || remains {
 		t.Fatal("failed query retained partial matches", err)
 	}
 }

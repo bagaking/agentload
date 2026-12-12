@@ -190,7 +190,7 @@ func (s *Service) QueryContexts(ctx context.Context, q snapshot.TrajectorySelect
 			return out, err
 		}
 	}
-	start, prefix, err := graphStart(q, out.Revision)
+	start, prefix, err := queryPageStart(q, "graph", out.Revision)
 	if err != nil {
 		return out, err
 	}

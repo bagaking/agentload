@@ -84,6 +84,7 @@ func (s *Service) openIndexContext(ctx context.Context) error {
 		s.path = filepath.Join(root, "trajectory.sqlite")
 		s.temporary = true
 	}
+	// Publish the store only after migration and schema checks succeed.
 	if err := s.migrateSourceStore(ctx); err != nil {
 		return err
 	}
@@ -92,11 +93,8 @@ func (s *Service) openIndexContext(ctx context.Context) error {
 		return err
 	}
 	s.store = store
-	s.checkpointsReady = true
-	s.storageReady = true
 	return nil
 }
-func (s *Service) migrateCheckpoints(ctx context.Context) error { return ctx.Err() }
 func (s *Service) closeStores() error {
 	var result error
 	if s.sourceMigration != nil {
@@ -120,7 +118,6 @@ func (s *Service) closeStores() error {
 		}
 		s.sourcePacking = nil
 	}
-	s.closeSearch()
 	if s.store != nil {
 		if err := s.store.db.Close(); err != nil {
 			result = err
@@ -133,8 +130,6 @@ func (s *Service) closeStores() error {
 		}
 		s.annotationDB = nil
 	}
-	s.checkpointsReady = false
-	s.storageReady = false
 	return result
 }
 func (s *Service) Close() error {

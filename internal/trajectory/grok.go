@@ -43,7 +43,7 @@ func (GrokDecoder) Decode(raw []byte, ctx DecodeContext) ([]snapshot.TrajectoryE
 		if grokString(content, "type") == "text" {
 			e.Text = CleanText(grokString(content, "text"))
 		} else {
-			grokOmission(&e, "unsupported_grok_content:"+grokLabel(grokString(content, "type")))
+			addOmission(&e, "unsupported_grok_content:"+boundedLabel(grokString(content, "type")))
 		}
 		events = append(events, e)
 	case "tool_call", "tool_call_update":
@@ -83,10 +83,10 @@ func (GrokDecoder) Decode(raw []byte, ctx DecodeContext) ([]snapshot.TrajectoryE
 			e.Attention = &snapshot.TrajectoryAttentionEvidence{OutcomeField: field}
 		}
 		if callID == "" {
-			grokOmission(&e, "grok_call_id_unavailable")
+			addOmission(&e, "grok_call_id_unavailable")
 		}
 		if kind == "tool_call" && e.Tool.Name == "" {
-			grokOmission(&e, "grok_tool_name_unavailable")
+			addOmission(&e, "grok_tool_name_unavailable")
 		}
 		grokToolContent(&e, update)
 		events = append(events, e)
@@ -105,7 +105,7 @@ func (GrokDecoder) Decode(raw []byte, ctx DecodeContext) ([]snapshot.TrajectoryE
 		events = append(events, event("system", "summary", grokString(update, "summary")))
 	default:
 		e := event("system", "unknown", "")
-		grokOmission(&e, "unsupported_grok_update:"+grokLabel(typ))
+		addOmission(&e, "unsupported_grok_update:"+boundedLabel(typ))
 		events = append(events, e)
 	}
 	var timestamp *time.Time
@@ -121,7 +121,7 @@ func (GrokDecoder) Decode(raw []byte, ctx DecodeContext) ([]snapshot.TrajectoryE
 		events[i].TurnID = turnID
 		events[i].Timestamp = timestamp
 		if timestamp == nil {
-			grokOmission(&events[i], "grok_timestamp_unavailable")
+			addOmission(&events[i], "grok_timestamp_unavailable")
 		}
 		sort.Strings(events[i].Omissions)
 	}
@@ -138,7 +138,7 @@ func grokToolContent(e *snapshot.TrajectoryEvent, update map[string]json.RawMess
 	var blocks []map[string]json.RawMessage
 	if raw := update["content"]; len(raw) > 0 && string(raw) != "null" {
 		if fastjson.Unmarshal(raw, &blocks) != nil {
-			grokOmission(e, "invalid_grok_tool_content")
+			addOmission(e, "invalid_grok_tool_content")
 		}
 	}
 	texts := []string{}
@@ -147,7 +147,7 @@ func grokToolContent(e *snapshot.TrajectoryEvent, update map[string]json.RawMess
 		if grokString(block, "type") == "content" && grokString(content, "type") == "text" {
 			texts = append(texts, grokString(content, "text"))
 		} else {
-			grokOmission(e, "unsupported_grok_tool_content:"+grokLabel(grokString(block, "type")))
+			addOmission(e, "unsupported_grok_tool_content:"+boundedLabel(grokString(block, "type")))
 		}
 	}
 	if len(texts) > 0 {
@@ -186,7 +186,7 @@ func grokUsage(raw json.RawMessage, turnID string) (*snapshot.TrajectoryUsage, [
 	if rawModels := fields["modelUsage"]; len(rawModels) > 0 && string(rawModels) != "null" {
 		var nativeModels map[string]json.RawMessage
 		if fastjson.Unmarshal(rawModels, &nativeModels) != nil {
-			grokOmission(&e, "invalid_grok_model_usage")
+			addOmission(&e, "invalid_grok_model_usage")
 		} else {
 			names := make([]string, 0, len(nativeModels))
 			for name := range nativeModels {
@@ -195,16 +195,16 @@ func grokUsage(raw json.RawMessage, turnID string) (*snapshot.TrajectoryUsage, [
 			sort.Strings(names)
 			for _, name := range names {
 				if len(models) >= 16 {
-					grokOmission(&e, "grok_model_usage_limit")
+					addOmission(&e, "grok_model_usage_limit")
 					break
 				}
 				if name == "" || len(name) > 80 {
-					grokOmission(&e, "grok_model_name_unavailable")
+					addOmission(&e, "grok_model_name_unavailable")
 					continue
 				}
 				var fields map[string]json.RawMessage
 				if fastjson.Unmarshal(nativeModels[name], &fields) != nil || fields == nil {
-					grokOmission(&e, "invalid_grok_model_usage")
+					addOmission(&e, "invalid_grok_model_usage")
 					continue
 				}
 				if c := grokCounters(fields, &e); len(c) > 0 {
@@ -221,7 +221,7 @@ func grokUsage(raw json.RawMessage, turnID string) (*snapshot.TrajectoryUsage, [
 		u.Models = models
 	}
 	if turnID == "" {
-		grokOmission(&e, "grok_usage_scope_id_unavailable")
+		addOmission(&e, "grok_usage_scope_id_unavailable")
 	}
 	return u, e.Omissions
 }
@@ -234,12 +234,12 @@ func grokCounters(fields map[string]json.RawMessage, e *snapshot.TrajectoryEvent
 		}
 		name, ok := grokUsageCounters[native]
 		if !ok {
-			grokOmission(e, "unsupported_grok_usage_counter")
+			addOmission(e, "unsupported_grok_usage_counter")
 			continue
 		}
 		var count int64
 		if fastjson.Unmarshal(raw, &count) != nil || count < 0 || string(raw) == "null" {
-			grokOmission(e, "invalid_grok_usage_counter:"+name)
+			addOmission(e, "invalid_grok_usage_counter:"+name)
 			continue
 		}
 		counters[name] = count
@@ -247,14 +247,14 @@ func grokCounters(fields map[string]json.RawMessage, e *snapshot.TrajectoryEvent
 	return counters
 }
 
-func grokLabel(value string) string {
+func boundedLabel(value string) string {
 	if len(value) > 80 {
 		return "name_size_limit"
 	}
 	return value
 }
 
-func grokOmission(e *snapshot.TrajectoryEvent, omission string) {
+func addOmission(e *snapshot.TrajectoryEvent, omission string) {
 	for _, existing := range e.Omissions {
 		if existing == omission {
 			return

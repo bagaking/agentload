@@ -14,6 +14,16 @@ import (
 	"time"
 )
 
+// Store fixtures exercise a committed prefix without doing any new index work.
+func (f *sourceStore) query(ctx context.Context, q snapshot.TrajectorySelector, states []*sourceState, cov snapshot.TrajectoryCoverage) (snapshot.TrajectoryQueryResult, error) {
+	ready, err := f.readiness(ctx)
+	if err != nil {
+		return snapshot.TrajectoryQueryResult{}, err
+	}
+	searchCoverage(states, ready, &cov)
+	return f.queryPrepared(ctx, q, states, cov, ready)
+}
+
 func TestTrajectorySourceQueryDefaultDoesNotCountSessionTail(t *testing.T) {
 	d := &countingDecoder{}
 	s, st := replayFixture(t, "codex", d, strings.Repeat(request("research "+strings.Repeat("recorded evidence ", 80)), 1000))

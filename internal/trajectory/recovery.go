@@ -26,14 +26,6 @@ func (s *Service) PrepareCatalog(ctx context.Context, set SourceSet, enabled fun
 		}
 		return true, err
 	}
-	if !s.checkpointsReady {
-		chunk, cancel := context.WithTimeout(ctx, 25*time.Millisecond)
-		err := s.migrateCheckpoints(chunk)
-		cancel()
-		if err != nil || !s.checkpointsReady {
-			return true, err
-		}
-	}
 	_, cov := s.collectSetBudget(ctx, set, 0)
 	if slices.Contains(cov.Gaps, "index_unavailable") || slices.Contains(cov.Gaps, "index_prune_failed") {
 		return true, errors.New("archive catalog maintenance incomplete")
@@ -41,7 +33,7 @@ func (s *Service) PrepareCatalog(ctx context.Context, set SourceSet, enabled fun
 	// Source readiness and raw audit frontiers belong to PrepareSource. A
 	// retained row outside this inventory, or an unreadable/partial source,
 	// cannot authorize an immediate rescan of the whole catalog.
-	return slices.Contains(cov.Gaps, "index_storage_pending") || slices.Contains(cov.Gaps, "index_metadata_pending"), nil
+	return slices.Contains(cov.Gaps, "index_storage_pending"), nil
 }
 
 // PrepareSource is the same projection as Query's preparation, in a bounded
@@ -66,14 +58,6 @@ func (s *Service) PrepareSource(ctx context.Context, src Source, enabled func() 
 		}
 		return false, err
 	}
-	if !s.checkpointsReady {
-		chunk, cancel := context.WithTimeout(ctx, 25*time.Millisecond)
-		err = s.migrateCheckpoints(chunk)
-		cancel()
-		if err != nil || !s.checkpointsReady {
-			return err == nil, err
-		}
-	}
 	st, needed := s.cachedSource(src)
 	if needed {
 		previousGeneration, previousOffset := "", int64(-1)
@@ -89,7 +73,7 @@ func (s *Service) PrepareSource(ctx context.Context, src Source, enabled func() 
 		}
 	}
 	cov := coverage("background archive recovery")
-	if err = s.syncSearchScope(ctx, []*sourceState{st}, &cov, false, 1); err != nil {
+	if _, err = s.prepareSearch(ctx, []*sourceState{st}, st.ID, &cov); err != nil {
 		if errors.Is(err, errStorageMigration) {
 			return true, nil
 		}

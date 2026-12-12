@@ -2,20 +2,10 @@ package trajectory
 
 import (
 	"agentload/internal/snapshot"
-	"database/sql"
 	"encoding/json"
 	"strings"
 	"unicode"
 )
-
-// searchIndex is a lifecycle descriptor for acceleration in the canonical store.
-// The owning factStore closes the connection; no second content database exists.
-type searchIndex struct {
-	db       *sql.DB
-	path     string
-	revision uint64
-	scope    string
-}
 
 const priorSearchSchemaVersion = 300 + projectionVersion
 const searchSchemaVersion = 400 + projectionVersion

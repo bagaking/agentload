@@ -58,16 +58,13 @@ type Service struct {
 	temporary           bool
 	store               *sourceStore
 	checkpointSnapshot  map[string]sourceCheckpoint
-	search              *searchIndex
 	annotationDB        *bolt.DB
 	provider            Provider
 	watch               *watchState
 	prepareAfter        string
 	searchAfter         string
 	storageCheck        func(string) error
-	checkpointsReady    bool
 	expectedInputSHA256 string
-	storageReady        bool
 	sourceMigration     *sourceMigrationRun
 	sourceUpgrade       *sourceStore
 	sourcePacking       *sourceStore
@@ -164,23 +161,6 @@ func (s *Service) collectSetBudget(ctx context.Context, set SourceSet, prepareBu
 		}
 		s.observeLocked(nil, cov, set.Revision)
 		return nil, cov
-	}
-	if !s.checkpointsReady || !s.storageReady {
-		migrationCtx, cancel := context.WithTimeout(ctx, prepareBudget)
-		err := s.migrateCheckpoints(migrationCtx)
-		cancel()
-		if err != nil || !s.checkpointsReady {
-			gap(&cov, "index_metadata_pending")
-			gap(&cov, "index_pending")
-			cov.Index = &snapshot.TrajectoryIndexProgress{}
-			for _, src := range set.Sources {
-				if src.Decoder != nil {
-					cov.Index.KnownSources++
-				}
-			}
-			s.observeLocked(nil, cov, set.Revision)
-			return nil, cov
-		}
 	}
 	var checkpointErr error
 	s.checkpointSnapshot, checkpointErr = s.store.checkpoints(ctx)
@@ -452,7 +432,7 @@ func (s *Service) Query(ctx context.Context, q snapshot.TrajectorySelector) (sna
 	}
 	workspaceCoverage(q, states, &cov)
 	out.Coverage = cov
-	if !s.checkpointsReady || !s.storageReady {
+	if s.store == nil {
 		return out, nil
 	}
 	if err := ctx.Err(); err != nil {
@@ -462,7 +442,8 @@ func (s *Service) Query(ctx context.Context, q snapshot.TrajectorySelector) (sna
 		if q.Collection == "sessions" && plainCatalogSelector(q) {
 			return s.querySessionCatalog(ctx, q, states, cov)
 		}
-		if err := s.syncSearch(ctx, states, &cov); err != nil {
+		ready, err := s.prepareSearch(ctx, states, "", &cov)
+		if err != nil {
 			if errors.Is(err, errStorageMigration) {
 				gap(&out.Coverage, "index_storage_pending")
 				return out, nil
@@ -470,37 +451,24 @@ func (s *Service) Query(ctx context.Context, q snapshot.TrajectorySelector) (sna
 			gap(&out.Coverage, "search_index_unavailable")
 			return out, err
 		}
-		return s.querySearch(ctx, q, states, cov)
+		out, err = s.store.queryPrepared(ctx, q, states, cov, ready)
+		out.WatchCursor = s.watchCursorLocked(q)
+		return out, err
 	}
-	var contextMembers map[string]bool
-	if q.ContextID != "" {
-		ids, local, err := s.contextMembersLocked(ctx, states, q.ContextID, cov)
-		if err != nil {
-			return out, err
-		}
-		mergeCoverage(&out.Coverage, local)
-		contextMembers = make(map[string]bool, len(ids))
-		for _, id := range ids {
-			contextMembers[id] = true
-		}
+	ids, local, err := s.contextMembersLocked(ctx, states, q.ContextID, cov)
+	if err != nil {
+		return out, err
+	}
+	mergeCoverage(&out.Coverage, local)
+	contextMembers := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		contextMembers[id] = true
 	}
 	out.Revision = sourceRevision(states)
 	out.WatchCursor = s.watchCursorLocked(q)
-	pagination := q
-	pagination.Cursor, pagination.Limit = "", 0
-	selectorBytes, _ := json.Marshal(pagination)
-	cursorPrefix := "query." + out.Revision + "." + digest(selectorBytes)
-	start := 0
-	if q.Cursor != "" {
-		parts := strings.Split(q.Cursor, ":")
-		if len(parts) != 2 || parts[0] != cursorPrefix {
-			return out, ErrStale
-		}
-		n, err := strconv.Atoi(parts[1])
-		if err != nil || n < 0 {
-			return out, ErrInvalid
-		}
-		start = n
+	start, cursorPrefix, err := queryPageStart(q, "query", out.Revision)
+	if err != nil {
+		return out, err
 	}
 	matched := 0
 	for _, st := range states {
@@ -535,7 +503,7 @@ func (s *Service) Query(ctx context.Context, q snapshot.TrajectorySelector) (sna
 					summary.LastAction = shorten(e.Tool.Name, 160)
 				}
 			}
-			if matches(e, q) && (contextMembers == nil || contextMembers[e.ID]) {
+			if contextMembers[e.ID] && matches(e, q) {
 				matchedCount++
 				if matchedCount == 1 {
 					summary.MatchedPreview = matchPreview(e, q)
@@ -551,7 +519,6 @@ func (s *Service) Query(ctx context.Context, q snapshot.TrajectorySelector) (sna
 							e.Tool.Arguments = nil
 							e.Omissions = append(e.Omissions, "arguments_omitted")
 						}
-						e.Usage = boundedUsage(e.Usage, &e.Omissions)
 						out.Events = append(out.Events, e)
 					}
 					matched++
@@ -589,8 +556,7 @@ func (s *Service) Query(ctx context.Context, q snapshot.TrajectorySelector) (sna
 			matched++
 		}
 	}
-	err := boundQueryPage(&out, cursorPrefix, start, matched)
-	return out, err
+	return out, boundQueryPage(&out, cursorPrefix, start, matched)
 }
 
 func shorten(text string, n int) string {

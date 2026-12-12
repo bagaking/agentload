@@ -630,7 +630,7 @@ func (s *Service) QueryKnowledge(ctx context.Context, q snapshot.TrajectorySelec
 			return err
 		}
 		out.Revision = knowledgeRevision(states, meta, q)
-		start, err := knowledgeCursorStart(q.Cursor, out.Revision)
+		start, err := cursorOffset(q.Cursor, out.Revision, maxKnowledgeRecords+maxExperienceCandidates)
 		if err != nil {
 			return err
 		}
@@ -695,21 +695,6 @@ func (s *Service) QueryKnowledge(ctx context.Context, q snapshot.TrajectorySelec
 		return ctx.Err()
 	})
 	return out, err
-}
-
-func knowledgeCursorStart(cursor, revision string) (int, error) {
-	if cursor == "" {
-		return 0, nil
-	}
-	parts := strings.Split(cursor, ":")
-	if len(parts) != 2 || parts[0] != revision {
-		return 0, ErrStale
-	}
-	start, err := strconv.Atoi(parts[1])
-	if err != nil || start < 0 || start > maxKnowledgeRecords+maxExperienceCandidates {
-		return 0, ErrInvalid
-	}
-	return start, nil
 }
 
 func knowledgeTextMatches(text, query string) bool {

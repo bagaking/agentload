@@ -45,33 +45,6 @@ func graphSelector(q snapshot.TrajectorySelector, collection string) (snapshot.T
 	return q, nil
 }
 
-func graphRevision(states []*sourceState) string {
-	return sourceRevision(states)
-}
-
-func graphCursor(q snapshot.TrajectorySelector, revision string) string {
-	q.Cursor = ""
-	q.Limit = 0
-	b, _ := json.Marshal(q)
-	return "graph." + revision + "." + digest(b)
-}
-
-func graphStart(q snapshot.TrajectorySelector, revision string) (int, string, error) {
-	prefix := graphCursor(q, revision)
-	if q.Cursor == "" {
-		return 0, prefix, nil
-	}
-	parts := strings.Split(q.Cursor, ":")
-	if len(parts) != 2 || parts[0] != prefix {
-		return 0, prefix, ErrStale
-	}
-	start, err := strconv.Atoi(parts[1])
-	if err != nil || start < 0 {
-		return 0, prefix, ErrInvalid
-	}
-	return start, prefix, nil
-}
-
 func actorObservations(e snapshot.TrajectoryEvent) []snapshot.TrajectoryActorObservation {
 	sender := snapshot.TrajectoryIdentityEvidence{Actor: e.Actor}
 	if e.Evidence != nil && e.Evidence.Sender != nil {
@@ -144,8 +117,8 @@ func (s *Service) QueryActors(ctx context.Context, q snapshot.TrajectorySelector
 	if err := ctx.Err(); err != nil {
 		return snapshot.TrajectoryActorQueryResult{}, err
 	}
-	out.Coverage, out.Revision = cov, graphRevision(states)
-	start, prefix, err := graphStart(q, out.Revision)
+	out.Coverage, out.Revision = cov, sourceRevision(states)
+	start, prefix, err := queryPageStart(q, "graph", out.Revision)
 	if err != nil {
 		return out, err
 	}
@@ -235,8 +208,8 @@ func (s *Service) QueryRelations(ctx context.Context, q snapshot.TrajectorySelec
 	if err := ctx.Err(); err != nil {
 		return snapshot.TrajectoryRelationQueryResult{}, err
 	}
-	out.Coverage, out.Revision = cov, graphRevision(states)
-	start, prefix, err := graphStart(q, out.Revision)
+	out.Coverage, out.Revision = cov, sourceRevision(states)
+	start, prefix, err := queryPageStart(q, "graph", out.Revision)
 	if err != nil {
 		return out, err
 	}
@@ -593,7 +566,7 @@ func (s *Service) GetRelations(ctx context.Context, p snapshot.TrajectoryGetPara
 	if err := ctx.Err(); err != nil {
 		return snapshot.TrajectoryRelationQueryResult{}, err
 	}
-	out.Coverage, out.Revision = cov, graphRevision(states)
+	out.Coverage, out.Revision = cov, sourceRevision(states)
 	var source *sourceState
 	for _, st := range states {
 		if st.ID == parts[1] {
