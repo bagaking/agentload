@@ -13,8 +13,9 @@ import (
 )
 
 type discoveredTranscriptFile struct {
-	File snapshot.TranscriptFile
-	Info os.FileInfo
+	Priority bool // Set on the snapshot copy for this scan only.
+	File     snapshot.TranscriptFile
+	Info     os.FileInfo
 }
 
 type transcriptDiscoveryResult struct {

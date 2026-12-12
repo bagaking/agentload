@@ -48,18 +48,7 @@ func newShutdownTestApp(t *testing.T) (*trayApp, *lifecycleLog) {
 	if err != nil {
 		t.Fatalf("listen: %v", err)
 	}
-	observer := newObserver(cfg)
-	app := &trayApp{
-		cfg:           cfg,
-		observer:      observer,
-		logger:        log.New(io.Discard, "", 0),
-		listener:      listener,
-		liveTokenRate: newLiveTokenRateSampler(observer.adapters, observer.evidenceIndex),
-		lifecycle:     lifecycle,
-		stopCh:        make(chan struct{}),
-		refreshCh:     make(chan struct{}, 1),
-	}
-	app.server = &http.Server{Handler: app.handler()}
+	app := newTrayApp(cfg, newObserver(cfg), log.New(io.Discard, "", 0), listener, "http://"+listener.Addr().String(), lifecycle)
 	return app, lifecycle
 }
 
@@ -235,6 +224,54 @@ func TestOnExitIsIdempotent(t *testing.T) {
 	// A second exit (menu quit plus API quit) must not panic on the closed
 	// stopCh or the already-stopped owners.
 	app.onExit()
+}
+
+func TestOnExitCancelsColdSnapshotRequest(t *testing.T) {
+	app, _ := newShutdownTestApp(t)
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	canceled := make(chan struct{})
+	original := discoverLiveProcessesFunc
+	discoverLiveProcessesFunc = func(ctx context.Context, _ *codingAgentRegistry) ([]snapshot.LiveProcess, []string) {
+		close(entered)
+		select {
+		case <-ctx.Done():
+			close(canceled)
+		case <-release:
+		}
+		return nil, nil
+	}
+	defer func() { discoverLiveProcessesFunc = original }()
+	defer app.onExit()
+	defer close(release)
+	go func() { _ = app.server.Serve(app.listener) }()
+	done := make(chan error, 1)
+	go func() {
+		response, err := http.Head(app.baseURL + "/api/snapshot")
+		if err == nil {
+			response.Body.Close()
+		}
+		done <- err
+	}()
+	select {
+	case <-entered:
+	case err := <-done:
+		t.Fatalf("cold snapshot never entered discovery: %v", err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("cold snapshot did not start")
+	}
+	app.onExit()
+	select {
+	case <-canceled:
+	default:
+		t.Fatal("shutdown returned without canceling HTTP discovery")
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := app.cachedSnapshot(); ok {
+		t.Fatal("canceled HTTP scan published a snapshot")
+	}
 }
 
 func TestOnExitCancelsAndJoinsInFlightRefresh(t *testing.T) {

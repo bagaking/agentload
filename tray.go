@@ -133,6 +133,9 @@ func newTrayApp(cfg Config, observer *Observer, logger *log.Logger, listener net
 	}
 	a.server = &http.Server{
 		Handler: a.handler(),
+		// A cold HTTP request can own the same evidence scan as the tray.
+		// Cancel both before waiting for either owner during shutdown.
+		BaseContext: func(net.Listener) context.Context { return a.refreshContext() },
 	}
 	return a
 }

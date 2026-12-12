@@ -547,6 +547,7 @@ func (index *transcriptEvidenceIndex) currentSnapshot(cutoff time.Time, priority
 				filteredByCutoff++
 				continue
 			}
+			file.Priority = isPriority
 			files = append(files, file)
 		}
 		errors = append([]string(nil), index.errors...)

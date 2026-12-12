@@ -83,7 +83,12 @@ func (o *Observer) scanTranscriptsWithOptions(ctx context.Context, priority []sn
 	parseResults := parseTranscriptCandidates(ctx, o.adapters, toParse)
 	parseResults = append(parseResults, parseAppendTranscriptCandidates(ctx, o.adapters, toAppend)...)
 	abortedParses := 0
-	for _, result := range parseResults {
+	for i, result := range parseResults {
+		if ctx.Err() != nil {
+			// Do not reopen files for cache metadata after the scan stops.
+			abortedParses += len(parseResults) - i
+			break
+		}
 		candidate := result.Candidate
 		if candidate.File.Path == "" {
 			// Job was never dispatched because the context was cancelled.
@@ -134,7 +139,7 @@ func (o *Observer) scanTranscriptsWithOptions(ctx context.Context, priority []sn
 	}
 	if ctx.Err() != nil {
 		data.CoverageIncomplete = true
-		data.Errors = append(data.Errors, fmt.Sprintf("transcript scan aborted early (%d files not parsed): %v", abortedParses, ctx.Err()))
+		data.Errors = append(data.Errors, fmt.Sprintf("transcript scan aborted early (%d files not committed): %v", abortedParses, ctx.Err()))
 	} else {
 		o.pruneFileCache(files)
 	}

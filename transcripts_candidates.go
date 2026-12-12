@@ -2,8 +2,6 @@ package main
 
 import (
 	"context"
-	"os"
-	"path/filepath"
 	"sort"
 	"strings"
 	"time"
@@ -29,27 +27,27 @@ func collectTranscriptCandidatesWithCoverage(ctx context.Context, evidenceIndex 
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	scanErrors := []string{}
-	priorityKeys := map[string]struct{}{}
-	for _, file := range priority {
-		if file.Path == "" || file.Tool == "" || !adapters.hasTranscript(file.Tool) {
+	indexed := evidenceIndex.snapshot(ctx, historyCutoff, priority)
+	scanErrors := indexed.Errors
+	if !indexed.Complete {
+		scanErrors = append(scanErrors, "transcript evidence index coverage is incomplete")
+	}
+	// The index already deduplicates physical files, applies the history
+	// cutoff and marks priority on this snapshot. Only classify foreground work.
+	files := make([]transcriptCandidate, 0, len(indexed.Files))
+	for _, entry := range indexed.Files {
+		if ctx.Err() != nil {
+			break
+		}
+		file, info := entry.File, entry.Info
+		if !adapters.hasTranscript(file.Tool) {
 			continue
 		}
-		priorityKeys[file.Tool+"\x00"+canonicalEvidencePath(file.Path)] = struct{}{}
-	}
-	seen := map[string]transcriptCandidate{}
-	addFile := func(file snapshot.TranscriptFile, info os.FileInfo) {
-		if file.Path == "" || file.Tool == "" {
-			return
-		}
-		file.Path = filepath.Clean(file.Path)
-		key := file.Tool + "\x00" + canonicalEvidencePath(file.Path)
-		_, priorityFile := priorityKeys[key]
 		deferred := false
 		tailParse := false
 		if !foregroundCutoff.IsZero() {
 			switch {
-			case priorityFile:
+			case entry.Priority:
 				// A priority file is never deferred, but one that has gone quiet
 				// still only needs its tail: the session is live, so recent events
 				// place it, and a full read here would re-parse the whole file on
@@ -63,32 +61,14 @@ func collectTranscriptCandidatesWithCoverage(ctx context.Context, evidenceIndex 
 				tailParse = true
 			}
 		}
-		seen[key] = transcriptCandidate{
+		files = append(files, transcriptCandidate{
 			File:      file,
 			ModTime:   info.ModTime(),
 			Size:      info.Size(),
-			Priority:  priorityFile,
+			Priority:  entry.Priority,
 			Deferred:  deferred,
 			TailParse: tailParse,
-		}
-	}
-	indexed := evidenceIndex.snapshot(ctx, historyCutoff, priority)
-	scanErrors = append(scanErrors, indexed.Errors...)
-	if !indexed.Complete {
-		scanErrors = append(scanErrors, "transcript evidence index coverage is incomplete")
-	}
-	for _, file := range indexed.Files {
-		if adapters.hasTranscript(file.File.Tool) {
-			addFile(file.File, file.Info)
-		}
-	}
-
-	// The index cutoff here is the history horizon. Excluded archives are out of
-	// scope, not deferred work. addFile marks only in-horizon, non-priority files
-	// outside the foreground window as Deferred; scan counts those candidates.
-	files := make([]transcriptCandidate, 0, len(seen))
-	for _, file := range seen {
-		files = append(files, file)
+		})
 	}
 	sort.Slice(files, func(i, j int) bool {
 		if files[i].Deferred != files[j].Deferred {
