@@ -119,7 +119,7 @@ type stubVendorLine struct {
 // the honest default until incremental parsing is actually proven.
 type stubVendorParser struct{}
 
-func (stubVendorParser) Parse(file snapshot.TranscriptFile) (*snapshot.SessionTrace, error) {
+func (stubVendorParser) Parse(ctx context.Context, file snapshot.TranscriptFile) (*snapshot.SessionTrace, error) {
 	handle, err := os.Open(file.Path)
 	if err != nil {
 		return nil, err
@@ -153,11 +153,11 @@ func (stubVendorParser) Parse(file snapshot.TranscriptFile) (*snapshot.SessionTr
 	return trace, nil
 }
 
-func (p stubVendorParser) ParseTail(file snapshot.TranscriptFile) (*snapshot.SessionTrace, error) {
-	return p.Parse(file)
+func (p stubVendorParser) ParseTail(ctx context.Context, file snapshot.TranscriptFile) (*snapshot.SessionTrace, error) {
+	return p.Parse(ctx, file)
 }
 
-func (stubVendorParser) ParseAppend(snapshot.TranscriptFile, *snapshot.SessionTrace, int64) (*snapshot.SessionTrace, error) {
+func (stubVendorParser) ParseAppend(context.Context, snapshot.TranscriptFile, *snapshot.SessionTrace, int64) (*snapshot.SessionTrace, error) {
 	return nil, nil
 }
 
@@ -306,7 +306,7 @@ func TestStubVendorRegistersAndParsesEndToEnd(t *testing.T) {
 	if !ok {
 		t.Fatalf("stub vendor declared a transcript capability but the registry did not expose it")
 	}
-	trace, err := parser.Parse(snapshot.TranscriptFile{Tool: stubVendorID, Path: path})
+	trace, err := parser.Parse(t.Context(), snapshot.TranscriptFile{Tool: stubVendorID, Path: path})
 	if err != nil {
 		t.Fatalf("parse stub transcript: %v", err)
 	}

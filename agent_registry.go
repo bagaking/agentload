@@ -22,9 +22,9 @@ type agentProcessIdentity interface {
 }
 
 type agentTranscriptParser interface {
-	Parse(file snapshot.TranscriptFile) (*snapshot.SessionTrace, error)
-	ParseTail(file snapshot.TranscriptFile) (*snapshot.SessionTrace, error)
-	ParseAppend(file snapshot.TranscriptFile, base *snapshot.SessionTrace, offset int64) (*snapshot.SessionTrace, error)
+	Parse(ctx context.Context, file snapshot.TranscriptFile) (*snapshot.SessionTrace, error)
+	ParseTail(ctx context.Context, file snapshot.TranscriptFile) (*snapshot.SessionTrace, error)
+	ParseAppend(ctx context.Context, file snapshot.TranscriptFile, base *snapshot.SessionTrace, offset int64) (*snapshot.SessionTrace, error)
 	CanAppend(file snapshot.TranscriptFile) bool
 }
 

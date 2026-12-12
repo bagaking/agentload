@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -18,7 +19,7 @@ func TestParseCodexTraceCapturesProjectSourceFromCWD(t *testing.T) {
 		t.Fatalf("write transcript: %v", err)
 	}
 
-	trace, err := newCodexTranscriptParser().Parse(snapshot.TranscriptFile{Tool: "codex", Path: path})
+	trace, err := newCodexTranscriptParser().Parse(t.Context(), snapshot.TranscriptFile{Tool: "codex", Path: path})
 	if err != nil {
 		t.Fatalf("parseCodexTrace: %v", err)
 	}
@@ -40,7 +41,7 @@ func TestParseCodexTraceCapturesExplicitProjectSource(t *testing.T) {
 		t.Fatalf("write transcript: %v", err)
 	}
 
-	trace, err := newCodexTranscriptParser().Parse(snapshot.TranscriptFile{Tool: "codex", Path: path})
+	trace, err := newCodexTranscriptParser().Parse(t.Context(), snapshot.TranscriptFile{Tool: "codex", Path: path})
 	if err != nil {
 		t.Fatalf("parseCodexTrace: %v", err)
 	}
@@ -67,7 +68,7 @@ func TestParseCodexTraceCapturesTokenUsage(t *testing.T) {
 		t.Fatalf("write transcript: %v", err)
 	}
 
-	trace, err := newCodexTranscriptParser().Parse(snapshot.TranscriptFile{Tool: "codex", Path: path})
+	trace, err := newCodexTranscriptParser().Parse(t.Context(), snapshot.TranscriptFile{Tool: "codex", Path: path})
 	if err != nil {
 		t.Fatalf("parseCodexTrace: %v", err)
 	}
@@ -97,7 +98,7 @@ func TestParseCodexTraceCapturesCumulativeTokenUsage(t *testing.T) {
 		t.Fatalf("write transcript: %v", err)
 	}
 
-	trace, err := newCodexTranscriptParser().Parse(snapshot.TranscriptFile{Tool: "codex", Path: path})
+	trace, err := newCodexTranscriptParser().Parse(t.Context(), snapshot.TranscriptFile{Tool: "codex", Path: path})
 	if err != nil {
 		t.Fatalf("parseCodexTrace: %v", err)
 	}
@@ -130,7 +131,7 @@ func TestParseCodexLaneTraceCapturesTokenUsage(t *testing.T) {
 		t.Fatalf("write events: %v", err)
 	}
 
-	trace, err := parseCodexLaneTrace(eventsPath)
+	trace, err := parseCodexLaneTrace(t.Context(), eventsPath)
 	if err != nil {
 		t.Fatalf("parseCodexLaneTrace: %v", err)
 	}
@@ -152,7 +153,7 @@ func TestParseCodexLaneTraceFallsBackToConfigRootParent(t *testing.T) {
 		t.Fatalf("write events: %v", err)
 	}
 
-	trace, err := parseCodexLaneTrace(eventsPath)
+	trace, err := parseCodexLaneTrace(t.Context(), eventsPath)
 	if err != nil {
 		t.Fatalf("parseCodexLaneTrace: %v", err)
 	}
@@ -175,7 +176,7 @@ func TestParseTraeTraceCapturesSessionRoleAndProject(t *testing.T) {
 		t.Fatalf("write transcript: %v", err)
 	}
 
-	trace, err := newTraeTranscriptParser().Parse(snapshot.TranscriptFile{Tool: "trae", Path: path})
+	trace, err := newTraeTranscriptParser().Parse(t.Context(), snapshot.TranscriptFile{Tool: "trae", Path: path})
 	if err != nil {
 		t.Fatalf("parseTraeTrace: %v", err)
 	}
@@ -210,7 +211,7 @@ func TestParseCodexTraceCapturesUserThreadSource(t *testing.T) {
 		t.Fatalf("write transcript: %v", err)
 	}
 
-	trace, err := newCodexTranscriptParser().Parse(snapshot.TranscriptFile{Tool: "codex", Path: path})
+	trace, err := newCodexTranscriptParser().Parse(t.Context(), snapshot.TranscriptFile{Tool: "codex", Path: path})
 	if err != nil {
 		t.Fatalf("parseCodexTrace: %v", err)
 	}
@@ -239,7 +240,7 @@ func TestParseCodexLaneTraceSurfacesSidecarErrors(t *testing.T) {
 		t.Fatalf("write request.json: %v", err)
 	}
 
-	trace, err := parseCodexLaneTrace(eventsPath)
+	trace, err := parseCodexLaneTrace(t.Context(), eventsPath)
 	if err == nil || !strings.Contains(err.Error(), "request.json") {
 		t.Fatalf("expected sidecar error mentioning request.json, got %v", err)
 	}
@@ -268,7 +269,7 @@ func TestParseClaudeTraceKeepsSubagentIdentityWhenSidechainBorrowsParentSessionI
 		t.Fatalf("write subagent transcript: %v", err)
 	}
 
-	trace, err := newClaudeTranscriptParser().Parse(snapshot.TranscriptFile{Tool: "claude", Path: path})
+	trace, err := newClaudeTranscriptParser().Parse(t.Context(), snapshot.TranscriptFile{Tool: "claude", Path: path})
 	if err != nil {
 		t.Fatalf("parse subagent transcript: %v", err)
 	}
@@ -301,7 +302,7 @@ func TestParseClaudeTraceStillAdoptsSessionIDOnMainTranscripts(t *testing.T) {
 		t.Fatalf("write main transcript: %v", err)
 	}
 
-	trace, err := newClaudeTranscriptParser().Parse(snapshot.TranscriptFile{Tool: "claude", Path: path})
+	trace, err := newClaudeTranscriptParser().Parse(t.Context(), snapshot.TranscriptFile{Tool: "claude", Path: path})
 	if err != nil {
 		t.Fatalf("parse main transcript: %v", err)
 	}
@@ -390,7 +391,7 @@ func TestParseGrokTraceLeavesProjectUnassignedWhenPathIsNotEncodedCwd(t *testing
 }
 
 func parseGrokTrace(path string) (*snapshot.SessionTrace, error) {
-	return newGrokTranscriptParser().Parse(snapshot.TranscriptFile{Tool: "grok", Path: path})
+	return newGrokTranscriptParser().Parse(context.Background(), snapshot.TranscriptFile{Tool: "grok", Path: path})
 }
 
 // These fixtures fit in one tail window, so all three read modes must
@@ -424,23 +425,23 @@ func TestJSONLAdaptersAgreeAcrossReadModes(t *testing.T) {
 			if err := os.WriteFile(file.Path, []byte(prefix), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			base, err := parser.Parse(file)
+			base, err := parser.Parse(t.Context(), file)
 			if err != nil || base == nil {
 				t.Fatalf("prefix: %+v, %v", base, err)
 			}
 			if err := os.WriteFile(file.Path, []byte(prefix+lines[1]+"\n"), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			full, err := parser.Parse(file)
+			full, err := parser.Parse(t.Context(), file)
 			if err != nil || full == nil || full.Tool != tool || full.SessionID != "sample" ||
 				len(full.EventTimes) != 2 || full.TokenUsage.OutputTokens != 7 {
 				t.Fatalf("full: %+v, %v", full, err)
 			}
-			tail, err := parser.ParseTail(file)
+			tail, err := parser.ParseTail(t.Context(), file)
 			if err != nil || !reflect.DeepEqual(tail, full) {
 				t.Fatalf("tail: %+v, %v, want %+v", tail, err, full)
 			}
-			updated, err := parser.ParseAppend(file, base, int64(len(prefix)))
+			updated, err := parser.ParseAppend(t.Context(), file, base, int64(len(prefix)))
 			if err != nil || !reflect.DeepEqual(updated, full) {
 				t.Fatalf("append: %+v, %v, want %+v", updated, err, full)
 			}

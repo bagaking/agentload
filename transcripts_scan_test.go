@@ -442,28 +442,28 @@ type transcriptParserProbe struct {
 	checkOffset func(int64)
 }
 
-func (p transcriptParserProbe) Parse(file snapshot.TranscriptFile) (*snapshot.SessionTrace, error) {
+func (p transcriptParserProbe) Parse(ctx context.Context, file snapshot.TranscriptFile) (*snapshot.SessionTrace, error) {
 	if p.fullReads != nil {
 		p.fullReads.Add(1)
 	}
-	return p.base.Parse(file)
+	return p.base.Parse(ctx, file)
 }
 
-func (p transcriptParserProbe) ParseTail(file snapshot.TranscriptFile) (*snapshot.SessionTrace, error) {
+func (p transcriptParserProbe) ParseTail(ctx context.Context, file snapshot.TranscriptFile) (*snapshot.SessionTrace, error) {
 	if p.tailReads != nil {
 		p.tailReads.Add(1)
 	}
-	return p.base.ParseTail(file)
+	return p.base.ParseTail(ctx, file)
 }
 
-func (p transcriptParserProbe) ParseAppend(file snapshot.TranscriptFile, base *snapshot.SessionTrace, offset int64) (*snapshot.SessionTrace, error) {
+func (p transcriptParserProbe) ParseAppend(ctx context.Context, file snapshot.TranscriptFile, base *snapshot.SessionTrace, offset int64) (*snapshot.SessionTrace, error) {
 	if p.appendReads != nil {
 		p.appendReads.Add(1)
 	}
 	if p.checkOffset != nil {
 		p.checkOffset(offset)
 	}
-	return p.base.ParseAppend(file, base, offset)
+	return p.base.ParseAppend(ctx, file, base, offset)
 }
 
 func (p transcriptParserProbe) CanAppend(file snapshot.TranscriptFile) bool {

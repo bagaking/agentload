@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -88,7 +89,7 @@ func processRolloutTraceLine(trace *snapshot.SessionTrace, line []byte) {
 	trace.EventTimes = append(trace.EventTimes, ts)
 }
 
-func parseCodexLaneTrace(eventsPath string) (*snapshot.SessionTrace, error) {
+func parseCodexLaneTrace(ctx context.Context, eventsPath string) (*snapshot.SessionTrace, error) {
 	trace := &snapshot.SessionTrace{
 		Tool:           "codex",
 		Path:           eventsPath,
@@ -100,7 +101,7 @@ func parseCodexLaneTrace(eventsPath string) (*snapshot.SessionTrace, error) {
 	// Sidecar read failures degrade the trace instead of voiding it; they are
 	// returned alongside the trace so the scan can disclose them.
 	sidecarErrs := []error{}
-	if err := forEachJSONLLine(eventsPath, func(line []byte) bool {
+	if err := forEachJSONLLine(ctx, eventsPath, func(line []byte) bool {
 		if threadID := firstNonEmptyString(
 			jsonStringField(line, "thread_id"),
 			jsonStringField(line, "session_id"),
@@ -111,6 +112,9 @@ func parseCodexLaneTrace(eventsPath string) (*snapshot.SessionTrace, error) {
 		captureTokenUsage(trace, line)
 		return true
 	}); err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
 		sidecarErrs = append(sidecarErrs, fmt.Errorf("lane events: %w", err))
 	}
 

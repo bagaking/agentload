@@ -79,9 +79,9 @@ func parseTranscriptCandidate(ctx context.Context, adapters *codingAgentRegistry
 		return result
 	}
 	if candidate.TailParse {
-		result.Trace, result.Err = parser.ParseTail(candidate.File)
+		result.Trace, result.Err = parser.ParseTail(ctx, candidate.File)
 	} else {
-		result.Trace, result.Err = parser.Parse(candidate.File)
+		result.Trace, result.Err = parser.Parse(ctx, candidate.File)
 	}
 	return result
 }
@@ -101,7 +101,7 @@ func parseAppendTranscriptCandidate(ctx context.Context, adapters *codingAgentRe
 		result.Err = fmt.Errorf("%s transcript parser is unavailable", candidate.Candidate.File.Tool)
 		return result
 	}
-	result.Trace, result.Err = parser.ParseAppend(candidate.Candidate.File, candidate.Base, candidate.Offset)
+	result.Trace, result.Err = parser.ParseAppend(ctx, candidate.Candidate.File, candidate.Base, candidate.Offset)
 	return result
 }
 

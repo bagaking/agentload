@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"net/url"
 	"path/filepath"
@@ -12,24 +13,24 @@ import (
 
 var codexRolloutSessionPattern = regexp.MustCompile(`^rollout-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-(.+)$`)
 
-type traceLines = func(string, func([]byte) bool) error
+type traceLines = func(context.Context, string, func([]byte) bool) error
 
 type builtinTranscriptParser struct {
-	read      func(path string, lines traceLines) (*snapshot.SessionTrace, error)
-	append    func(snapshot.TranscriptFile, *snapshot.SessionTrace, int64) (*snapshot.SessionTrace, error)
+	read      func(ctx context.Context, path string, lines traceLines) (*snapshot.SessionTrace, error)
+	append    func(context.Context, snapshot.TranscriptFile, *snapshot.SessionTrace, int64) (*snapshot.SessionTrace, error)
 	canAppend func(snapshot.TranscriptFile) bool
 }
 
-func (p builtinTranscriptParser) Parse(file snapshot.TranscriptFile) (*snapshot.SessionTrace, error) {
-	return p.read(file.Path, forEachJSONLLine)
+func (p builtinTranscriptParser) Parse(ctx context.Context, file snapshot.TranscriptFile) (*snapshot.SessionTrace, error) {
+	return p.read(ctx, file.Path, forEachJSONLLine)
 }
 
-func (p builtinTranscriptParser) ParseTail(file snapshot.TranscriptFile) (*snapshot.SessionTrace, error) {
-	return p.read(file.Path, forEachRecentJSONLTailLine)
+func (p builtinTranscriptParser) ParseTail(ctx context.Context, file snapshot.TranscriptFile) (*snapshot.SessionTrace, error) {
+	return p.read(ctx, file.Path, forEachRecentJSONLTailLine)
 }
 
-func (p builtinTranscriptParser) ParseAppend(file snapshot.TranscriptFile, base *snapshot.SessionTrace, offset int64) (*snapshot.SessionTrace, error) {
-	return p.append(file, base, offset)
+func (p builtinTranscriptParser) ParseAppend(ctx context.Context, file snapshot.TranscriptFile, base *snapshot.SessionTrace, offset int64) (*snapshot.SessionTrace, error) {
+	return p.append(ctx, file, base, offset)
 }
 
 func (p builtinTranscriptParser) CanAppend(file snapshot.TranscriptFile) bool {
@@ -39,8 +40,8 @@ func (p builtinTranscriptParser) CanAppend(file snapshot.TranscriptFile) bool {
 // A JSONL adapter supplies only the path-derived identity and record decoder.
 // Full, tail and incremental reads share the same finalization and error rules.
 func newJSONLTranscriptParser(tool string, seed func(string) *snapshot.SessionTrace, decode func(*snapshot.SessionTrace, []byte)) builtinTranscriptParser {
-	read := func(trace *snapshot.SessionTrace, lines traceLines) (*snapshot.SessionTrace, error) {
-		if err := lines(trace.Path, func(line []byte) bool {
+	read := func(ctx context.Context, trace *snapshot.SessionTrace, lines traceLines) (*snapshot.SessionTrace, error) {
+		if err := lines(ctx, trace.Path, func(line []byte) bool {
 			decode(trace, line)
 			return true
 		}); err != nil {
@@ -50,17 +51,17 @@ func newJSONLTranscriptParser(tool string, seed func(string) *snapshot.SessionTr
 		return nonEmptyTrace(trace), nil
 	}
 	return builtinTranscriptParser{
-		read: func(path string, lines traceLines) (*snapshot.SessionTrace, error) {
-			return read(seed(path), lines)
+		read: func(ctx context.Context, path string, lines traceLines) (*snapshot.SessionTrace, error) {
+			return read(ctx, seed(path), lines)
 		},
-		append: func(file snapshot.TranscriptFile, base *snapshot.SessionTrace, offset int64) (*snapshot.SessionTrace, error) {
+		append: func(ctx context.Context, file snapshot.TranscriptFile, base *snapshot.SessionTrace, offset int64) (*snapshot.SessionTrace, error) {
 			if err := validateTranscriptAppend(base, offset); err != nil {
 				return nil, err
 			}
 			trace := cloneSessionTrace(base)
 			trace.Tool, trace.Path = tool, file.Path
-			return read(trace, func(path string, visit func([]byte) bool) error {
-				return forEachJSONLLineFromOffset(path, offset, visit)
+			return read(ctx, trace, func(ctx context.Context, path string, visit func([]byte) bool) error {
+				return forEachJSONLLineFromOffset(ctx, path, offset, visit)
 			})
 		},
 		canAppend: func(snapshot.TranscriptFile) bool { return true },
@@ -81,11 +82,11 @@ func newCodexTranscriptParser() agentTranscriptParser {
 	}, processRolloutTraceLine)
 	// CodexL lane sidecars can change independently of events.jsonl.
 	readRollout := parser.read
-	parser.read = func(path string, lines traceLines) (*snapshot.SessionTrace, error) {
+	parser.read = func(ctx context.Context, path string, lines traceLines) (*snapshot.SessionTrace, error) {
 		if isCodexLaneTranscript(path) {
-			return parseCodexLaneTrace(path)
+			return parseCodexLaneTrace(ctx, path)
 		}
-		return readRollout(path, lines)
+		return readRollout(ctx, path, lines)
 	}
 	parser.canAppend = func(file snapshot.TranscriptFile) bool { return !isCodexLaneTranscript(file.Path) }
 	return parser

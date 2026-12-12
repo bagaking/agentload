@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"io"
 	"os"
 	"time"
@@ -68,144 +69,72 @@ func latestTimestampFromJSONLTail(path string, size int64) (time.Time, bool) {
 	return time.Time{}, false
 }
 
-func forEachRecentJSONLTailLine(path string, fn func([]byte) bool) error {
-	info, err := os.Stat(path)
-	if err != nil {
-		return err
-	}
-	return forEachJSONLHeadTailLine(path, info.Size(), 128*1024, 512*1024, fn)
-}
-
-func forEachJSONLTailLine(path string, size, maxTailBytes int64, fn func([]byte) bool) error {
-	if size <= 0 {
-		return nil
-	}
-	if maxTailBytes <= 0 {
-		maxTailBytes = 256 * 1024
-	}
-	offset := int64(0)
-	if size > maxTailBytes {
-		offset = size - maxTailBytes
-	}
+func forEachRecentJSONLTailLine(ctx context.Context, path string, fn func([]byte) bool) error {
 	f, err := os.Open(path)
 	if err != nil {
 		return err
 	}
 	defer f.Close()
-	if offset > 0 {
-		if _, err := f.Seek(offset, io.SeekStart); err != nil {
-			return err
-		}
-	}
-	buf, err := io.ReadAll(f)
+	info, err := f.Stat()
 	if err != nil {
 		return err
 	}
-	if offset > 0 {
-		if newline := bytes.IndexByte(buf, '\n'); newline >= 0 {
-			buf = buf[newline+1:]
-		} else {
-			return nil
-		}
-	}
-	for _, line := range bytes.Split(buf, []byte{'\n'}) {
-		line = bytes.TrimSpace(line)
-		if len(line) == 0 {
-			continue
-		}
-		if !fn(line) {
-			return nil
-		}
-	}
-	return nil
-}
 
-func forEachJSONLHeadTailLine(path string, size, maxHeadBytes, maxTailBytes int64, fn func([]byte) bool) error {
-	if size <= 0 {
-		return nil
+	const headBytes, tailBytes = 128 * 1024, 512 * 1024
+	size := info.Size()
+	var tailOffset int64
+	if size > headBytes+tailBytes {
+		// Retain all head records and only identity metadata in the middle.
+		// Bound both reads to the same file size even if a writer appends.
+		tailOffset = size - tailBytes
+		reader := bufio.NewReaderSize(io.NewSectionReader(f, 0, tailOffset), 64*1024)
+		for offset := int64(0); offset < tailOffset; {
+			line, consumed, err := readBoundedJSONLLine(ctx, reader, 1024*1024)
+			if err == io.EOF {
+				break
+			}
+			if err != nil {
+				return err
+			}
+			line = bytes.TrimSpace(line)
+			if len(line) > 0 && (offset < headBytes || jsonlLineLooksLikeTraceMetadata(line)) && !fn(line) {
+				return ctx.Err()
+			}
+			offset += consumed
+		}
+		// Include the preceding byte so Cut retains a record starting exactly
+		// at the tail boundary, but discards a fragment of an earlier record.
+		tailOffset--
 	}
-	if maxHeadBytes <= 0 {
-		maxHeadBytes = 64 * 1024
-	}
-	if maxTailBytes <= 0 {
-		maxTailBytes = 256 * 1024
-	}
-	if size <= maxHeadBytes+maxTailBytes {
-		return forEachJSONLTailLine(path, size, size, fn)
-	}
-	tailOffset := size - maxTailBytes
-	if err := forEachJSONLHeadSelectedLine(path, tailOffset, maxHeadBytes, fn); err != nil {
+	if err := ctx.Err(); err != nil {
 		return err
 	}
-	f, err := os.Open(path)
+	tail, err := io.ReadAll(io.NewSectionReader(f, tailOffset, size-tailOffset))
 	if err != nil {
 		return err
 	}
-	defer f.Close()
-
-	if _, err := f.Seek(tailOffset, io.SeekStart); err != nil {
-		return err
-	}
-	tail, err := io.ReadAll(f)
-	if err != nil {
-		return err
-	}
-	if newline := bytes.IndexByte(tail, '\n'); newline >= 0 {
-		tail = tail[newline+1:]
-	} else {
-		return nil
+	if tailOffset > 0 {
+		_, tail, _ = bytes.Cut(tail, []byte{'\n'})
 	}
 	for _, line := range bytes.Split(tail, []byte{'\n'}) {
-		line = bytes.TrimSpace(line)
-		if len(line) == 0 {
-			continue
-		}
-		if !fn(line) {
-			return nil
-		}
-	}
-	return nil
-}
-
-func forEachJSONLHeadSelectedLine(path string, limit, fullBytes int64, fn func([]byte) bool) error {
-	if limit <= 0 {
-		return nil
-	}
-	f, err := os.Open(path)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	reader := bufio.NewReaderSize(io.NewSectionReader(f, 0, limit), 64*1024)
-	var offset int64
-	for offset < limit {
-		lineStart := offset
-		line, consumed, err := readBoundedJSONLLine(reader, 1024*1024)
-		offset += consumed
-		line = bytes.TrimSpace(line)
-		if len(line) > 0 && (lineStart < fullBytes || jsonlLineLooksLikeTraceMetadata(line)) {
-			if !fn(line) {
-				return nil
-			}
-		}
-		if err == io.EOF {
-			return nil
-		}
-		if err != nil {
+		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if consumed == 0 {
-			return nil
+		if line = bytes.TrimSpace(line); len(line) > 0 && !fn(line) {
+			break
 		}
 	}
-	return nil
+	return ctx.Err()
 }
 
-func readBoundedJSONLLine(reader *bufio.Reader, maxLineBytes int) ([]byte, int64, error) {
+func readBoundedJSONLLine(ctx context.Context, reader *bufio.Reader, maxLineBytes int) ([]byte, int64, error) {
 	var line []byte
 	var consumed int64
 	truncated := false
 	for {
+		if err := ctx.Err(); err != nil {
+			return nil, consumed, err
+		}
 		chunk, err := reader.ReadSlice('\n')
 		if len(chunk) > 0 {
 			consumed += int64(len(chunk))
@@ -247,11 +176,11 @@ func jsonlLineContainsKey(line []byte, key string) bool {
 		bytes.Contains(line, []byte(raw+` :`))
 }
 
-func forEachJSONLLine(path string, fn func([]byte) bool) error {
-	return forEachJSONLLineFromOffset(path, 0, fn)
+func forEachJSONLLine(ctx context.Context, path string, fn func([]byte) bool) error {
+	return forEachJSONLLineFromOffset(ctx, path, 0, fn)
 }
 
-func forEachJSONLLineFromOffset(path string, offset int64, fn func([]byte) bool) error {
+func forEachJSONLLineFromOffset(ctx context.Context, path string, offset int64, fn func([]byte) bool) error {
 	f, err := os.Open(path)
 	if err != nil {
 		return err
@@ -264,17 +193,20 @@ func forEachJSONLLineFromOffset(path string, offset int64, fn func([]byte) bool)
 	}
 	reader := bufio.NewReaderSize(f, 64*1024)
 	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		line, readErr := reader.ReadBytes('\n')
 		if len(line) > 0 {
 			line = bytes.TrimSpace(line)
 			if len(line) > 0 {
 				if !fn(line) {
-					return nil
+					return ctx.Err()
 				}
 			}
 		}
 		if readErr == io.EOF {
-			return nil
+			return ctx.Err()
 		}
 		if readErr != nil {
 			return readErr

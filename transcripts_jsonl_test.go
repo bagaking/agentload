@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bufio"
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -42,7 +44,7 @@ func TestParseTranscriptFileTailKeepsHeadMetadata(t *testing.T) {
 		t.Fatalf("write transcript: %v", err)
 	}
 
-	trace, err := newCodexTranscriptParser().ParseTail(snapshot.TranscriptFile{Tool: "codex", Path: path})
+	trace, err := newCodexTranscriptParser().ParseTail(t.Context(), snapshot.TranscriptFile{Tool: "codex", Path: path})
 	if err != nil {
 		t.Fatalf("parseTranscriptFileTail: %v", err)
 	}
@@ -74,7 +76,7 @@ func TestParseTranscriptFileTailKeepsMetadataAfterLargePreamble(t *testing.T) {
 		t.Fatalf("write transcript: %v", err)
 	}
 
-	trace, err := newCodexTranscriptParser().ParseTail(snapshot.TranscriptFile{Tool: "codex", Path: path})
+	trace, err := newCodexTranscriptParser().ParseTail(t.Context(), snapshot.TranscriptFile{Tool: "codex", Path: path})
 	if err != nil {
 		t.Fatalf("parseTranscriptFileTail: %v", err)
 	}
@@ -106,7 +108,7 @@ func TestParseTranscriptFileTailKeepsMetadataAfterOversizedPreambleLine(t *testi
 		t.Fatalf("write transcript: %v", err)
 	}
 
-	trace, err := newCodexTranscriptParser().ParseTail(snapshot.TranscriptFile{Tool: "codex", Path: path})
+	trace, err := newCodexTranscriptParser().ParseTail(t.Context(), snapshot.TranscriptFile{Tool: "codex", Path: path})
 	if err != nil {
 		t.Fatalf("parseTranscriptFileTail: %v", err)
 	}
@@ -182,5 +184,87 @@ func TestFileMayContainEventsAfterCutoffKeepsRecentTail(t *testing.T) {
 	cutoff := time.Date(2026, 6, 27, 0, 0, 0, 0, time.UTC)
 	if !fileMayContainEventsAfterCutoff(path, info, cutoff) {
 		t.Fatalf("expected recent tail timestamp to stay eligible")
+	}
+}
+
+func TestTranscriptReadStopsBetweenRecords(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "test.jsonl")
+	if err := os.WriteFile(path, []byte("first\nsecond"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, mode := range []string{"full", "tail", "append", "large tail"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			var decoded int
+			parser := newJSONLTranscriptParser("agent", func(path string) *snapshot.SessionTrace {
+				return &snapshot.SessionTrace{Path: path}
+			}, func(trace *snapshot.SessionTrace, line []byte) {
+				decoded++
+				trace.EventTimes = append(trace.EventTimes, time.Now())
+				cancel()
+			})
+			file := snapshot.TranscriptFile{Path: path, Tool: "agent"}
+			var got *snapshot.SessionTrace
+			var err error
+			switch mode {
+			case "full":
+				got, err = parser.Parse(ctx, file)
+			case "tail", "large tail":
+				if mode == "large tail" {
+					file.Path = filepath.Join(t.TempDir(), "large.jsonl")
+					data := "first\n" + strings.Repeat("unselected\n", 80000) + "last\n"
+					if err := os.WriteFile(file.Path, []byte(data), 0600); err != nil {
+						t.Fatal(err)
+					}
+				}
+				got, err = parser.ParseTail(ctx, file)
+			case "append":
+				got, err = parser.ParseAppend(ctx, file, &snapshot.SessionTrace{Path: path}, int64(len("first\n")))
+			}
+			if err != context.Canceled || got != nil || decoded != 1 {
+				t.Fatalf("canceled %s read returned trace=%v, error=%v, decoded=%d", mode, got, err, decoded)
+			}
+		})
+	}
+}
+
+func TestCanceledMetadataScanSkipsOversizedRecord(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	reader := bufio.NewReaderSize(strings.NewReader(strings.Repeat("x", 4096)+"\n"), 64)
+	line, n, err := readBoundedJSONLLine(ctx, reader, 512)
+	if err != context.Canceled || n != 0 || line != nil {
+		t.Fatalf("canceled metadata scan consumed %d bytes, returned %q, error=%v", n, line, err)
+	}
+}
+
+func TestTailBoundaryKeepsOnlyWholeRecords(t *testing.T) {
+	const record = `{"type":"event"}`
+	tail := record + "\n" + strings.Repeat(" ", 512*1024-len(record)-2) + "\n"
+	for _, tc := range []struct {
+		name, preceding string
+		want            int
+	}{
+		{"at line start", "\n", 1},
+		{"inside line", "x", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "boundary.jsonl")
+			data := strings.Repeat(" ", 129*1024) + tc.preceding + tail
+			if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+				t.Fatal(err)
+			}
+			var seen int
+			err := forEachRecentJSONLTailLine(t.Context(), path, func(line []byte) bool {
+				if string(line) == record {
+					seen++
+				}
+				return true
+			})
+			if err != nil || seen != tc.want {
+				t.Fatalf("tail yielded %d complete records, want %d, error=%v", seen, tc.want, err)
+			}
+		})
 	}
 }

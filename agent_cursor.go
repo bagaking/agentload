@@ -111,10 +111,10 @@ type cursorTraceRecord struct {
 	} `json:"message"`
 }
 
-func parseCursorTrace(path string, read func(string, func([]byte) bool) error) (*snapshot.SessionTrace, error) {
+func parseCursorTrace(ctx context.Context, path string, read traceLines) (*snapshot.SessionTrace, error) {
 	trace := newCursorTrace(path)
 	scan := &cursorTraceScan{workspaceKey: cursorWorkspaceKeyFromTranscript(path)}
-	if err := read(path, func(line []byte) bool {
+	if err := read(ctx, path, func(line []byte) bool {
 		processCursorTraceLine(trace, scan, line)
 		return true
 	}); err != nil {
@@ -126,7 +126,7 @@ func parseCursorTrace(path string, read func(string, func([]byte) bool) error) (
 	return finishCursorTrace(trace, scan)
 }
 
-func parseCursorTraceAppend(file snapshot.TranscriptFile, base *snapshot.SessionTrace, offset int64) (*snapshot.SessionTrace, error) {
+func parseCursorTraceAppend(ctx context.Context, file snapshot.TranscriptFile, base *snapshot.SessionTrace, offset int64) (*snapshot.SessionTrace, error) {
 	if err := validateTranscriptAppend(base, offset); err != nil {
 		return nil, err
 	}
@@ -134,7 +134,7 @@ func parseCursorTraceAppend(file snapshot.TranscriptFile, base *snapshot.Session
 	trace.Tool = "cursor"
 	trace.Path = file.Path
 	scan := &cursorTraceScan{workspaceKey: cursorWorkspaceKeyFromTranscript(file.Path)}
-	if err := forEachJSONLLineFromOffset(file.Path, offset, func(line []byte) bool {
+	if err := forEachJSONLLineFromOffset(ctx, file.Path, offset, func(line []byte) bool {
 		processCursorTraceLine(trace, scan, line)
 		return true
 	}); err != nil {

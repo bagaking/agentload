@@ -170,15 +170,15 @@ type recordingTranscriptDiscovery struct {
 
 type inertTranscriptParser struct{}
 
-func (inertTranscriptParser) Parse(snapshot.TranscriptFile) (*snapshot.SessionTrace, error) {
+func (inertTranscriptParser) Parse(context.Context, snapshot.TranscriptFile) (*snapshot.SessionTrace, error) {
 	return nil, nil
 }
 
-func (inertTranscriptParser) ParseTail(snapshot.TranscriptFile) (*snapshot.SessionTrace, error) {
+func (inertTranscriptParser) ParseTail(context.Context, snapshot.TranscriptFile) (*snapshot.SessionTrace, error) {
 	return nil, nil
 }
 
-func (inertTranscriptParser) ParseAppend(snapshot.TranscriptFile, *snapshot.SessionTrace, int64) (*snapshot.SessionTrace, error) {
+func (inertTranscriptParser) ParseAppend(context.Context, snapshot.TranscriptFile, *snapshot.SessionTrace, int64) (*snapshot.SessionTrace, error) {
 	return nil, nil
 }
 

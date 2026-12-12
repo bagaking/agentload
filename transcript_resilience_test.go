@@ -24,18 +24,18 @@ type resilienceTranscriptParser struct {
 	canAppend   func(snapshot.TranscriptFile) bool
 }
 
-func (p resilienceTranscriptParser) Parse(file snapshot.TranscriptFile) (*snapshot.SessionTrace, error) {
+func (p resilienceTranscriptParser) Parse(ctx context.Context, file snapshot.TranscriptFile) (*snapshot.SessionTrace, error) {
 	if p.parse == nil {
 		return nil, errors.New("full parser not configured")
 	}
 	return p.parse(file)
 }
 
-func (p resilienceTranscriptParser) ParseTail(file snapshot.TranscriptFile) (*snapshot.SessionTrace, error) {
-	return p.Parse(file)
+func (p resilienceTranscriptParser) ParseTail(ctx context.Context, file snapshot.TranscriptFile) (*snapshot.SessionTrace, error) {
+	return p.Parse(ctx, file)
 }
 
-func (p resilienceTranscriptParser) ParseAppend(file snapshot.TranscriptFile, base *snapshot.SessionTrace, offset int64) (*snapshot.SessionTrace, error) {
+func (p resilienceTranscriptParser) ParseAppend(ctx context.Context, file snapshot.TranscriptFile, base *snapshot.SessionTrace, offset int64) (*snapshot.SessionTrace, error) {
 	if p.parseAppend == nil {
 		return nil, errors.New("append parser not configured")
 	}

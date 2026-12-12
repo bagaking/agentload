@@ -83,7 +83,7 @@ func TestParseCursorTraceTimesTurnsAndTheLastWrite(t *testing.T) {
 	path := cursorTranscriptFixture(t, root, cursorWorkspaceKey(gone), filepath.Join("conv-1", "conv-1.jsonl"),
 		cursorFixtureUserTurn+cursorFixtureAssistant+cursorToolUse("/opt/elsewhere/README.md")+cursorToolUse(gone+"/main.go"), lastWrite)
 
-	trace, err := parseCursorTrace(path, forEachJSONLLine)
+	trace, err := parseCursorTrace(t.Context(), path, forEachJSONLLine)
 	if err != nil || trace == nil {
 		t.Fatalf("parseCursorTrace: %#v %v", trace, err)
 	}
@@ -114,7 +114,7 @@ func TestParseCursorTraceTimesTurnsAndTheLastWrite(t *testing.T) {
 	if err != nil || os.Chtimes(path, appended, appended) != nil {
 		t.Fatal(err)
 	}
-	next, err := parseCursorTraceAppend(snapshot.TranscriptFile{Tool: "cursor", Path: path}, trace, info.Size())
+	next, err := parseCursorTraceAppend(t.Context(), snapshot.TranscriptFile{Tool: "cursor", Path: path}, trace, info.Size())
 	if err != nil || next == nil {
 		t.Fatalf("parseCursorTraceAppend: %#v %v", next, err)
 	}
@@ -127,7 +127,7 @@ func TestParseCursorTraceSubagentAndEmptyFile(t *testing.T) {
 	root := t.TempDir()
 	recent := time.Now().Add(-time.Minute).Truncate(time.Second)
 	subagent := cursorTranscriptFixture(t, root, "empty-window", filepath.Join("conv-2", "subagents", "sub-1.jsonl"), cursorFixtureAssistant, recent)
-	trace, err := parseCursorTrace(subagent, forEachJSONLLine)
+	trace, err := parseCursorTrace(t.Context(), subagent, forEachJSONLLine)
 	if err != nil || trace == nil {
 		t.Fatalf("parseCursorTrace: %#v %v", trace, err)
 	}
@@ -138,7 +138,7 @@ func TestParseCursorTraceSubagentAndEmptyFile(t *testing.T) {
 		t.Fatalf("a windowless subagent has only its last write and no project: %#v", trace)
 	}
 	empty := cursorTranscriptFixture(t, root, "empty-window", filepath.Join("conv-3", "conv-3.jsonl"), "", recent)
-	if trace, err := parseCursorTrace(empty, forEachJSONLLine); err != nil || trace != nil {
+	if trace, err := parseCursorTrace(t.Context(), empty, forEachJSONLLine); err != nil || trace != nil {
 		t.Fatalf("a transcript without records is not a session: %#v %v", trace, err)
 	}
 }

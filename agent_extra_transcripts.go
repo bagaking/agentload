@@ -519,8 +519,8 @@ func readSQLiteRows(ctx context.Context, path, query string) ([]map[string]strin
 	}
 	return out, nil
 }
-func (p extraTranscriptParser) Parse(file snapshot.TranscriptFile) (*snapshot.SessionTrace, error) {
-	traces, err := p.ParseSessions(context.Background(), file)
+func (p extraTranscriptParser) Parse(ctx context.Context, file snapshot.TranscriptFile) (*snapshot.SessionTrace, error) {
+	traces, err := p.ParseSessions(ctx, file)
 	if len(traces) > 1 {
 		return nil, errors.New("database contains multiple sessions; use ParseSessions")
 	}
@@ -529,10 +529,10 @@ func (p extraTranscriptParser) Parse(file snapshot.TranscriptFile) (*snapshot.Se
 	}
 	return traces[0], err
 }
-func (p extraTranscriptParser) ParseTail(file snapshot.TranscriptFile) (*snapshot.SessionTrace, error) {
-	return p.Parse(file)
+func (p extraTranscriptParser) ParseTail(ctx context.Context, file snapshot.TranscriptFile) (*snapshot.SessionTrace, error) {
+	return p.Parse(ctx, file)
 }
-func (p extraTranscriptParser) ParseAppend(snapshot.TranscriptFile, *snapshot.SessionTrace, int64) (*snapshot.SessionTrace, error) {
+func (p extraTranscriptParser) ParseAppend(context.Context, snapshot.TranscriptFile, *snapshot.SessionTrace, int64) (*snapshot.SessionTrace, error) {
 	return nil, errors.New("this store rewrites records; full snapshot required")
 }
 func (p extraTranscriptParser) CanAppend(snapshot.TranscriptFile) bool { return false }
