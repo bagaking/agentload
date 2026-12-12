@@ -1,0 +1,26 @@
+name: Feature request
+description: Suggest a new reading, view, or workflow.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: What are you trying to do, and what gets in the way today?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What you would like
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Where the data would come from
+      description: Agent Load only shows what local evidence supports. Which local source (process, transcript, file) would back this?
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives you considered

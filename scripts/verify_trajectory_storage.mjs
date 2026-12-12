@@ -4,11 +4,12 @@ import { resolve, join } from 'node:path';
 
 export function storageInputDigest(root) {
   const hash = createHash('sha256');
-  const paths = ['go.mod', 'go.sum', 'main.go', 'trajectory_cli.go', 'trajectory_rpc.go',
-    'trajectory_access.go', 'archive_recovery.go', 'server.go', 'scripts/verify_trajectory_storage.mjs'];
-  for (const directory of ['internal/trajectory', 'internal/historyfile', 'internal/snapshot']) {
-    for (const name of readdirSync(join(root, directory))) {
-      if (name.endsWith('.go') && !name.endsWith('_test.go')) paths.push(`${directory}/${name}`);
+  const paths = ['go.mod', 'go.sum', 'scripts/verify_trajectory_storage.mjs'];
+  // Include new Go files when a package is split, even before they are tracked.
+  for (const directory of ['.', 'internal']) {
+    const entries = readdirSync(join(root, directory), { recursive: directory === 'internal' });
+    for (const name of entries) {
+      if (name.endsWith('.go') && !name.endsWith('_test.go')) paths.push(join(directory, name));
     }
   }
   for (const path of paths.sort()) {

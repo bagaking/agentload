@@ -2,13 +2,14 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")" && pwd)"
+cd "$ROOT"
 APP_NAME="Agent Load"
 APP_DIR="$ROOT/dist/${APP_NAME}.app"
 EXECUTABLE_NAME="agentload"
 VERSION="$(date +%Y.%m.%d.%H%M%S)"
 
 if [ ! -d "$ROOT/ui/node_modules" ]; then
-  npm --prefix "$ROOT/ui" install
+  npm --prefix "$ROOT/ui" ci
 fi
 npm --prefix "$ROOT/ui" run build
 

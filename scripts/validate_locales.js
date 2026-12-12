@@ -1,11 +1,9 @@
 #!/usr/bin/env node
 
-const { spawnSync } = require("node:child_process");
 const fs = require("node:fs");
 const path = require("node:path");
 
-const rootDir = path.resolve(__dirname, "..");
-const uiSourceDir = path.join(rootDir, "ui", "src");
+const uiSourceDir = path.resolve(__dirname, "..", "ui", "src");
 const copySourcePath = path.join(uiSourceDir, "i18n.ts");
 const locales = ["en", "zh", "ja"];
 
@@ -332,22 +330,4 @@ function validateCopy() {
   console.log(`Locale copy validation passed (${baselineKeys.length} keys across ${locales.length} locales).`);
 }
 
-function run(command, args) {
-  const result = spawnSync(command, args, {
-    cwd: rootDir,
-    stdio: "inherit",
-    env: process.env,
-  });
-  if (result.error) {
-    console.error(result.error.message);
-    process.exit(1);
-  }
-  if (result.status !== 0) {
-    process.exit(result.status || 1);
-  }
-}
-
 validateCopy();
-run("npm", ["--prefix", "ui", "run", "typecheck"]);
-run("npm", ["--prefix", "ui", "run", "build"]);
-console.log("UI validation passed.");

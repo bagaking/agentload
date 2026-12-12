@@ -1,0 +1,46 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  quality:
+    name: Quality gate
+    # The app links Cocoa and WebKit through cgo, so it only builds on macOS.
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version: stable
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: lts/*
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+
+      - name: Install UI dependencies
+        run: npm ci --prefix ui
+
+      - name: Run quality gate and build macOS bundle
+        run: scripts/quality_gate.sh --bundle
+
+      - name: Embedded UI matches its source
+        run: |
+          if [ -n "$(git status --porcelain -- ui/dist)" ]; then
+            git status --short -- ui/dist
+            echo "::error::ui/dist is stale. Run 'npm --prefix ui run build' and commit ui/dist."
+            exit 1
+          fi

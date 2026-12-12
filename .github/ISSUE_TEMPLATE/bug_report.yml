@@ -1,0 +1,70 @@
+name: Bug report
+description: Something shows the wrong reading, breaks, or looks wrong.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. Please do not paste real transcripts, session
+        content or commands you would not share publicly.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What you saw, and where (popover tab, workbench tab, CLI, menu bar).
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open the popover
+        2. Switch to Knowledge
+        3. ...
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Live readings (sessions, movement, processes, CPU, memory)
+        - Trends
+        - Knowledge or trace reading
+        - Diagnostics
+        - CLI (agentload traj ...)
+        - Build or install
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: macos
+    attributes:
+      label: macOS version
+      placeholder: e.g. macOS 26.3
+    validations:
+      required: true
+  - type: input
+    id: commit
+    attributes:
+      label: Commit you built from
+      placeholder: output of git rev-parse --short HEAD
+    validations:
+      required: true
+  - type: input
+    id: agents
+    attributes:
+      label: Coding agents involved
+      placeholder: e.g. Claude Code, Codex, Trae
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Screenshots or diagnostic export
+      description: Diagnostics → export creates a sanitized evidence bundle. Review it before attaching.
